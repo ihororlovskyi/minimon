@@ -15,7 +15,8 @@ final class StatusBarController: NSObject {
   private let oneSecondItem = NSMenuItem(title: "1 sec", action: nil, keyEquivalent: "")
   private let twoSecondsItem = NSMenuItem(title: "2 sec", action: nil, keyEquivalent: "")
   private let fiveSecondsItem = NSMenuItem(title: "5 sec", action: nil, keyEquivalent: "")
-  private let loginItemMenuItem = NSMenuItem(title: "Launch at Login", action: nil, keyEquivalent: "")
+  private let loginItemMenuItem = NSMenuItem()
+  private let ukrainian: Bool
   private let loginItem = LoginItem()
   let cpuReading = MetricReadingView(.cpu)
   let gpuReading = MetricReadingView(.gpu)
@@ -32,7 +33,9 @@ final class StatusBarController: NSObject {
   private var latestSnapshot: Snapshot?
   private var selectedDockMetric: Preferences.Metric?
 
-  init(preferences: Preferences, displayDock: @escaping @MainActor (DockReading?) -> Void = { DockMetricView.display($0) }) {
+  init(preferences: Preferences, locale: Locale = AboutInfo.menuLocale(),
+       displayDock: @escaping @MainActor (DockReading?) -> Void = { DockMetricView.display($0) }) {
+    self.ukrainian = locale.language.languageCode?.identifier == "uk"
     self.displayDock = displayDock
     self.preferences = preferences
     let initialWidth = StatusBarView.width(for: preferences.metricVisibility)
@@ -46,7 +49,7 @@ final class StatusBarController: NSObject {
     view.autoresizingMask = [.width, .height]
     view.update(visibility: preferences.metricVisibility)
 
-    buildMenu()
+    buildMenu(locale: locale)
     refreshDock()
     statusItem.menu = menu
     menu.delegate = self
@@ -107,27 +110,25 @@ final class StatusBarController: NSObject {
   }
 
   func refreshLoginItemState() {
+    loginItemMenuItem.title = ukrainian ? "Запускати при вході" : "Launch at Login"
     switch loginItem.state {
     case .enabled:
-      loginItemMenuItem.title = "Launch at Login"
       loginItemMenuItem.state = .on
       loginItemMenuItem.isEnabled = true
     case .disabled:
-      loginItemMenuItem.title = "Launch at Login"
       loginItemMenuItem.state = .off
       loginItemMenuItem.isEnabled = true
     case .requiresApproval:
-      loginItemMenuItem.title = "Launch at Login — Approval Required"
+      loginItemMenuItem.title += ukrainian ? " — Потрібне схвалення" : " — Approval Required"
       loginItemMenuItem.state = .mixed
       loginItemMenuItem.isEnabled = true
     case .unavailable:
-      loginItemMenuItem.title = "Launch at Login"
       loginItemMenuItem.state = .off
       loginItemMenuItem.isEnabled = false
     }
   }
 
-  private func buildMenu() {
+  private func buildMenu(locale: Locale) {
     cpuItem.target = self
     cpuItem.action = #selector(toggleCPU)
     gpuItem.target = self
@@ -145,8 +146,32 @@ final class StatusBarController: NSObject {
     menu.addItem(history)
     menu.addItem(.separator())
 
-    let intervalParent = NSMenuItem(title: "Interval", action: nil, keyEquivalent: "")
-    let submenu = NSMenu(title: "Interval")
+    menu.addItem(makeSettingsItem())
+    menu.addItem(makeAboutItem(locale: locale))
+
+    menu.addItem(.separator())
+    let quit = NSMenuItem(title: "Quit Minimon", action: #selector(quitApp), keyEquivalent: "q")
+    quit.target = self
+    menu.addItem(quit)
+  }
+
+  private func makeSettingsItem() -> NSMenuItem {
+    let title = ukrainian ? "Налаштування" : "Settings"
+    let parent = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+    let settings = NSMenu(title: title)
+    settings.autoenablesItems = false  // Keep the login service's availability state.
+    parent.submenu = settings
+
+    if ukrainian {
+      halfSecondItem.title = "0,5 с"
+      oneSecondItem.title = "1 с"
+      twoSecondsItem.title = "2 с"
+      fiveSecondsItem.title = "5 с"
+      dockMenu.title = "Іконка Dock"
+      showInDock.title = "Показувати в Dock"
+    }
+    let intervalParent = NSMenuItem(title: ukrainian ? "Інтервал" : "Interval", action: nil, keyEquivalent: "")
+    let submenu = NSMenu(title: intervalParent.title)
     halfSecondItem.target = self
     halfSecondItem.action = #selector(selectHalfSecond)
     oneSecondItem.target = self
@@ -160,7 +185,7 @@ final class StatusBarController: NSObject {
     submenu.addItem(twoSecondsItem)
     submenu.addItem(fiveSecondsItem)
     intervalParent.submenu = submenu
-    menu.addItem(intervalParent)
+    settings.addItem(intervalParent)
 
     let dockItem = NSMenuItem(title: dockMenu.title, action: nil, keyEquivalent: "")
     dockItem.submenu = dockMenu
@@ -173,18 +198,13 @@ final class StatusBarController: NSObject {
       item.representedObject = metric
       dockMenu.addItem(item)
     }
-    menu.addItem(dockItem)
+    settings.addItem(dockItem)
 
     loginItemMenuItem.target = self
     loginItemMenuItem.action = #selector(toggleLaunchAtLogin)
-    menu.addItem(loginItemMenuItem)
+    settings.addItem(loginItemMenuItem)
 
-    menu.addItem(makeAboutItem())
-
-    menu.addItem(.separator())
-    let quit = NSMenuItem(title: "Quit Minimon", action: #selector(quitApp), keyEquivalent: "q")
-    quit.target = self
-    menu.addItem(quit)
+    return parent
   }
 
   func makeAboutItem(info: [String: Any] = Bundle.main.infoDictionary ?? [:],

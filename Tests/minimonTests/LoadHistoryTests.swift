@@ -243,11 +243,45 @@ final class HistoryMenuTests: XCTestCase {
     }
   }
 
+  func testNativeSettingsMenuAndIntervalActions() throws {
+    for uk in [false, true] {
+      let suite = UUID().uuidString
+      let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+      defer { defaults.removePersistentDomain(forName: suite) }
+      let prefs = Preferences(defaults: defaults)
+      let locale = Locale(identifier: uk ? "uk_UA" : "en_US")
+      let controller = StatusBarController(preferences: prefs, locale: locale) { _ in }
+      let root = controller.menu
+      let title = uk ? "Налаштування" : "Settings"
+      let parent = try XCTUnwrap(root.item(withTitle: title))
+      XCTAssertNil(parent.view)
+      let settings = try XCTUnwrap(parent.submenu)
+      settings.update()
+      XCTAssertEqual(settings.items.count, 3)
+      XCTAssertEqual(root.items.dropFirst(5).filter { !$0.isSeparatorItem }.map(\.title),
+                     [title, AboutInfo.title(locale: locale), "Quit Minimon"])
+      let interval = try XCTUnwrap(settings.item(withTitle: uk ? "Інтервал" : "Interval")?.submenu)
+      let dock = try XCTUnwrap(settings.item(withTitle: uk ? "Іконка Dock" : "Dock Icon")?.submenu)
+      XCTAssertEqual(dock.items.first?.title, uk ? "Показувати в Dock" : "Show in Dock")
+      let login = try XCTUnwrap(settings.items.last)
+      XCTAssertTrue(login.title.hasPrefix(uk ? "Запускати при вході" : "Launch at Login"))
+      XCTAssertTrue(login.target === controller)
+      XCTAssertEqual(login.action, NSSelectorFromString("toggleLaunchAtLogin"))
+      XCTAssertFalse(settings.autoenablesItems)
+      XCTAssertEqual(interval.items.count, 4)
+      for (index, seconds) in [0.5, 1, 2, 5].enumerated() {
+        interval.performActionForItem(at: index)
+        XCTAssertEqual(Preferences(defaults: defaults).refreshIntervalSeconds, seconds)
+        XCTAssertEqual(interval.items.filter { $0.state == .on }, [interval.items[index]])
+      }
+    }
+  }
+
   func testMenuPreservesActionsAndSeparatesPressureFromRAM() throws {
     let suite = UUID().uuidString
     let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
     defer { defaults.removePersistentDomain(forName: suite) }
-    let controller = StatusBarController(preferences: Preferences(defaults: defaults))
+    let controller = StatusBarController(preferences: Preferences(defaults: defaults), locale: Locale(identifier: "en"))
     let menu = controller.menu
     let view = try XCTUnwrap(menu.items[3].view as? LoadHistoryView)
     controller.update(with: Snapshot(cpu: 0.1, gpu: nil, ram: 0.95, memory: MemorySample(pressure: .normal)))
@@ -260,8 +294,9 @@ final class HistoryMenuTests: XCTestCase {
     for title in ["CPU", "GPU", "RAM", "Quit Minimon"] {
       XCTAssertNotNil(menu.item(withTitle: title)?.action, title)
     }
-    XCTAssertEqual(menu.item(withTitle: "Interval")?.submenu?.items.count, 4)
-    XCTAssertTrue(menu.items.contains { $0.title.hasPrefix("Launch at Login") })
+    let settings = try XCTUnwrap(menu.item(withTitle: "Settings")?.submenu)
+    XCTAssertEqual(settings.item(withTitle: "Interval")?.submenu?.items.count, 4)
+    XCTAssertTrue(settings.items.contains { $0.title.hasPrefix("Launch at Login") })
     controller.update(with: Snapshot(cpu: 0, gpu: 0, ram: 0.2, memory: MemorySample(pressure: .critical)))
     XCTAssertTrue(menu.items[2].accessibilityLabel()?.contains("Critical") == true)
     XCTAssertEqual(controller.gpuReading.value, "0%")

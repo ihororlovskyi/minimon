@@ -12,8 +12,9 @@ final class DockTests: XCTestCase {
     XCTAssertFalse(prefs.showInDock)
     XCTAssertEqual(prefs.dockMetric, .cpu)
     var output: [DockReading?] = []
-    let controller = StatusBarController(preferences: prefs) { output.append($0) }
-    let menu = try XCTUnwrap(controller.menu.item(withTitle: "Dock Icon")?.submenu)
+    let controller = StatusBarController(preferences: prefs, locale: Locale(identifier: "en")) { output.append($0) }
+    let settings = try XCTUnwrap(controller.menu.item(withTitle: "Settings")?.submenu)
+    let menu = try XCTUnwrap(settings.item(withTitle: "Dock Icon")?.submenu)
     func choose(_ title: String) throws {
       let item = try XCTUnwrap(menu.item(withTitle: title))
       menu.performActionForItem(at: menu.index(of: item))
