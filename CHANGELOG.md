@@ -138,7 +138,8 @@ Initial release.
 - `scripts/update-cask.sh` — bumps `version` / `sha256` in the tap cask.
 - Homebrew tap at [`ihororlovskyi/homebrew-tap`](https://github.com/ihororlovskyi/homebrew-tap), installable via `brew install --cask chipbar`.
 
-[Unreleased]: https://github.com/ihororlovskyi/minimon/compare/v0.0.6...HEAD
+[Unreleased]: https://github.com/ihororlovskyi/minimon/compare/v0.0.7...HEAD
+[0.0.7]: https://github.com/ihororlovskyi/minimon/compare/v0.0.6...v0.0.7
 [0.0.6]: https://github.com/ihororlovskyi/minimon/compare/v0.2.0...v0.0.6
 [0.2.0]: https://github.com/ihororlovskyi/minimon/compare/v0.1.3...v0.2.0
 [0.1.3]: https://github.com/ihororlovskyi/chipbar/compare/v0.1.2...v0.1.3
