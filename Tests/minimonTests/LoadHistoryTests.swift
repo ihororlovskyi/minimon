@@ -252,27 +252,48 @@ final class HistoryMenuTests: XCTestCase {
       let locale = Locale(identifier: uk ? "uk_UA" : "en_US")
       let controller = StatusBarController(preferences: prefs, locale: locale) { _ in }
       let root = controller.menu
-      let title = uk ? "Налаштування" : "Settings"
+      let title = uk ? "Налаштування…" : "Settings…"
       let parent = try XCTUnwrap(root.item(withTitle: title))
       XCTAssertNil(parent.view)
-      let settings = try XCTUnwrap(parent.submenu)
-      settings.update()
-      XCTAssertEqual(settings.items.count, 3)
+      XCTAssertNil(parent.submenu)
+      let index = root.index(of: parent)
+      root.performActionForItem(at: index)
+      let window = try XCTUnwrap(controller.settingsWindow)
+      defer { window.close() }
+      XCTAssertTrue(window.isVisible)
+      XCTAssertTrue(window.canBecomeKey)
+      let content = try XCTUnwrap(window.contentView)
+      content.layoutSubtreeIfNeeded()
+      for control: NSControl in [controller.intervalPicker, controller.dockPicker,
+                                controller.showInDock, controller.loginButton] {
+        XCTAssertTrue(control.window === window)
+        XCTAssertTrue(content.bounds.contains(control.convert(control.bounds, to: content)))
+        XCTAssertGreaterThan(control.frame.height, 10)
+      }
+      XCTAssertGreaterThan(window.frame.height, 140)
+      root.performActionForItem(at: index)
+      XCTAssertTrue(controller.settingsWindow === window)
+      window.performClose(nil)
+      XCTAssertFalse(window.isVisible)
+      root.performActionForItem(at: index)
+      XCTAssertTrue(controller.settingsWindow === window)
+      XCTAssertTrue(window.isVisible)
       XCTAssertEqual(root.items.dropFirst(5).filter { !$0.isSeparatorItem }.map(\.title),
                      [title, AboutInfo.title(locale: locale), "Quit Minimon"])
-      let interval = try XCTUnwrap(settings.item(withTitle: uk ? "Інтервал" : "Interval")?.submenu)
-      let dock = try XCTUnwrap(settings.item(withTitle: uk ? "Іконка Dock" : "Dock Icon")?.submenu)
-      XCTAssertEqual(dock.items.first?.title, uk ? "Показувати в Dock" : "Show in Dock")
-      let login = try XCTUnwrap(settings.items.last)
+      let interval = controller.intervalPicker
+      XCTAssertEqual(interval.accessibilityLabel(), uk ? "Інтервал" : "Interval")
+      XCTAssertEqual(controller.dockPicker.accessibilityLabel(), uk ? "Іконка Dock" : "Dock Icon")
+      XCTAssertEqual(controller.showInDock.title, uk ? "Показувати в Dock" : "Show in Dock")
+      let login = controller.loginButton
       XCTAssertTrue(login.title.hasPrefix(uk ? "Запускати при вході" : "Launch at Login"))
       XCTAssertTrue(login.target === controller)
       XCTAssertEqual(login.action, NSSelectorFromString("toggleLaunchAtLogin"))
-      XCTAssertFalse(settings.autoenablesItems)
-      XCTAssertEqual(interval.items.count, 4)
+      XCTAssertEqual(interval.numberOfItems, 4)
       for (index, seconds) in [0.5, 1, 2, 5].enumerated() {
-        interval.performActionForItem(at: index)
+        interval.selectItem(at: index)
+        XCTAssertTrue(interval.sendAction(interval.action, to: interval.target))
         XCTAssertEqual(Preferences(defaults: defaults).refreshIntervalSeconds, seconds)
-        XCTAssertEqual(interval.items.filter { $0.state == .on }, [interval.items[index]])
+        XCTAssertEqual(interval.indexOfSelectedItem, index)
       }
     }
   }
@@ -294,9 +315,7 @@ final class HistoryMenuTests: XCTestCase {
     for title in ["CPU", "GPU", "RAM", "Quit Minimon"] {
       XCTAssertNotNil(menu.item(withTitle: title)?.action, title)
     }
-    let settings = try XCTUnwrap(menu.item(withTitle: "Settings")?.submenu)
-    XCTAssertEqual(settings.item(withTitle: "Interval")?.submenu?.items.count, 4)
-    XCTAssertTrue(settings.items.contains { $0.title.hasPrefix("Launch at Login") })
+    XCTAssertNotNil(menu.item(withTitle: "Settings…")?.action)
     controller.update(with: Snapshot(cpu: 0, gpu: 0, ram: 0.2, memory: MemorySample(pressure: .critical)))
     XCTAssertTrue(menu.items[2].accessibilityLabel()?.contains("Critical") == true)
     XCTAssertEqual(controller.gpuReading.value, "0%")

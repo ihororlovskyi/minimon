@@ -11,11 +11,12 @@ final class StatusBarController: NSObject {
   private let cpuItem = NSMenuItem(title: "CPU", action: nil, keyEquivalent: "")
   private let gpuItem = NSMenuItem(title: "GPU", action: nil, keyEquivalent: "")
   private let ramItem = NSMenuItem(title: "RAM", action: nil, keyEquivalent: "")
-  private let halfSecondItem = NSMenuItem(title: "0.5 sec", action: nil, keyEquivalent: "")
-  private let oneSecondItem = NSMenuItem(title: "1 sec", action: nil, keyEquivalent: "")
-  private let twoSecondsItem = NSMenuItem(title: "2 sec", action: nil, keyEquivalent: "")
-  private let fiveSecondsItem = NSMenuItem(title: "5 sec", action: nil, keyEquivalent: "")
-  private let loginItemMenuItem = NSMenuItem()
+  private let intervals = [0.5, 1, 2, 5]
+  let intervalPicker = NSPopUpButton()
+  let dockPicker = NSPopUpButton()
+  let showInDock = NSButton(checkboxWithTitle: "", target: nil, action: nil)
+  let loginButton = NSButton(checkboxWithTitle: "", target: nil, action: nil)
+  private(set) var settingsWindow: NSWindow?
   private let ukrainian: Bool
   private let loginItem = LoginItem()
   let cpuReading = MetricReadingView(.cpu)
@@ -27,8 +28,6 @@ final class StatusBarController: NSObject {
   private let historyView = LoadHistoryView()
   private let preferences: Preferences
 
-  private let dockMenu = NSMenu(title: "Dock Icon")
-  private let showInDock = NSMenuItem(title: "Show in Dock", action: #selector(toggleDock), keyEquivalent: "")
   private let displayDock: @MainActor (DockReading?) -> Void
   private var latestSnapshot: Snapshot?
   private var selectedDockMetric: Preferences.Metric?
@@ -90,11 +89,9 @@ final class StatusBarController: NSObject {
   }
 
   func refreshIntervalChecks() {
-    let current = preferences.refreshIntervalSeconds
-    halfSecondItem.state = current == 0.5 ? .on : .off
-    oneSecondItem.state = current == 1 ? .on : .off
-    twoSecondsItem.state = current == 2 ? .on : .off
-    fiveSecondsItem.state = current == 5 ? .on : .off
+    if let index = intervals.firstIndex(of: preferences.refreshIntervalSeconds) {
+      intervalPicker.selectItem(at: index)
+    }
   }
 
   func refreshVisibilityChecks() {
@@ -110,21 +107,23 @@ final class StatusBarController: NSObject {
   }
 
   func refreshLoginItemState() {
-    loginItemMenuItem.title = ukrainian ? "Запускати при вході" : "Launch at Login"
-    switch loginItem.state {
+    loginButton.title = ukrainian ? "Запускати при вході" : "Launch at Login"
+    let state = loginItem.state
+    loginButton.allowsMixedState = state == .requiresApproval
+    switch state {
     case .enabled:
-      loginItemMenuItem.state = .on
-      loginItemMenuItem.isEnabled = true
+      loginButton.state = .on
+      loginButton.isEnabled = true
     case .disabled:
-      loginItemMenuItem.state = .off
-      loginItemMenuItem.isEnabled = true
+      loginButton.state = .off
+      loginButton.isEnabled = true
     case .requiresApproval:
-      loginItemMenuItem.title += ukrainian ? " — Потрібне схвалення" : " — Approval Required"
-      loginItemMenuItem.state = .mixed
-      loginItemMenuItem.isEnabled = true
+      loginButton.title += ukrainian ? " — Потрібне схвалення" : " — Approval Required"
+      loginButton.state = .mixed
+      loginButton.isEnabled = true
     case .unavailable:
-      loginItemMenuItem.state = .off
-      loginItemMenuItem.isEnabled = false
+      loginButton.state = .off
+      loginButton.isEnabled = false
     }
   }
 
@@ -146,7 +145,9 @@ final class StatusBarController: NSObject {
     menu.addItem(history)
     menu.addItem(.separator())
 
-    menu.addItem(makeSettingsItem())
+    let settings = menu.addItem(withTitle: ukrainian ? "Налаштування…" : "Settings…",
+                                action: #selector(openSettings), keyEquivalent: ",")
+    settings.target = self
     menu.addItem(makeAboutItem(locale: locale))
 
     menu.addItem(.separator())
@@ -155,56 +156,68 @@ final class StatusBarController: NSObject {
     menu.addItem(quit)
   }
 
-  private func makeSettingsItem() -> NSMenuItem {
-    let title = ukrainian ? "Налаштування" : "Settings"
-    let parent = NSMenuItem(title: title, action: nil, keyEquivalent: "")
-    let settings = NSMenu(title: title)
-    settings.autoenablesItems = false  // Keep the login service's availability state.
-    parent.submenu = settings
+  @objc private func openSettings() {
+    let window = settingsWindow ?? makeSettingsWindow()
+    settingsWindow = window
+    refreshIntervalChecks()
+    refreshDockControls()
+    refreshLoginItemState()
+    NSApp.activate(ignoringOtherApps: true)
+    window.makeKeyAndOrderFront(nil)
+  }
 
-    if ukrainian {
-      halfSecondItem.title = "0,5 с"
-      oneSecondItem.title = "1 с"
-      twoSecondsItem.title = "2 с"
-      fiveSecondsItem.title = "5 с"
-      dockMenu.title = "Іконка Dock"
-      showInDock.title = "Показувати в Dock"
-    }
-    let intervalParent = NSMenuItem(title: ukrainian ? "Інтервал" : "Interval", action: nil, keyEquivalent: "")
-    let submenu = NSMenu(title: intervalParent.title)
-    halfSecondItem.target = self
-    halfSecondItem.action = #selector(selectHalfSecond)
-    oneSecondItem.target = self
-    oneSecondItem.action = #selector(selectOneSecond)
-    twoSecondsItem.target = self
-    twoSecondsItem.action = #selector(selectTwoSeconds)
-    fiveSecondsItem.target = self
-    fiveSecondsItem.action = #selector(selectFiveSeconds)
-    submenu.addItem(halfSecondItem)
-    submenu.addItem(oneSecondItem)
-    submenu.addItem(twoSecondsItem)
-    submenu.addItem(fiveSecondsItem)
-    intervalParent.submenu = submenu
-    settings.addItem(intervalParent)
+  private func makeSettingsWindow() -> NSWindow {
+    let window = SettingsWindow(contentRect: .zero, styleMask: [.titled, .closable],
+                                backing: .buffered, defer: false)
+    window.title = ukrainian ? "Налаштування Minimon" : "Minimon Settings"
+    window.isReleasedWhenClosed = false
+    window.collectionBehavior = .moveToActiveSpace
+    window.delegate = self
 
-    let dockItem = NSMenuItem(title: dockMenu.title, action: nil, keyEquivalent: "")
-    dockItem.submenu = dockMenu
+    let interval = ukrainian ? "Інтервал" : "Interval"
+    let dock = ukrainian ? "Іконка Dock" : "Dock Icon"
+    intervalPicker.addItems(withTitles: ukrainian ? ["0,5 с", "1 с", "2 с", "5 с"]
+                                                 : ["0.5 sec", "1 sec", "2 sec", "5 sec"])
+    intervalPicker.setAccessibilityLabel(interval)
+    intervalPicker.target = self
+    intervalPicker.action = #selector(selectInterval)
+    dockPicker.addItems(withTitles: Preferences.Metric.allCases.map { $0.rawValue.uppercased() })
+    dockPicker.setAccessibilityLabel(dock)
+    dockPicker.target = self
+    dockPicker.action = #selector(selectDockMetric)
+    showInDock.title = ukrainian ? "Показувати в Dock" : "Show in Dock"
     showInDock.target = self
-    dockMenu.addItem(showInDock)
-    dockMenu.addItem(.separator())
-    for metric in Preferences.Metric.allCases {
-      let item = NSMenuItem(title: metric.rawValue.uppercased(), action: #selector(selectDockMetric), keyEquivalent: "")
-      item.target = self
-      item.representedObject = metric
-      dockMenu.addItem(item)
-    }
-    settings.addItem(dockItem)
+    showInDock.action = #selector(toggleDock)
+    loginButton.target = self
+    loginButton.action = #selector(toggleLaunchAtLogin)
 
-    loginItemMenuItem.target = self
-    loginItemMenuItem.action = #selector(toggleLaunchAtLogin)
-    settings.addItem(loginItemMenuItem)
-
-    return parent
+    let grid = NSGridView(views: [
+      [NSTextField(labelWithString: interval), intervalPicker],
+      [NSGridCell.emptyContentView, showInDock],
+      [NSTextField(labelWithString: dock), dockPicker],
+      [NSGridCell.emptyContentView, loginButton]
+    ])
+    grid.rowSpacing = 12
+    grid.columnSpacing = 14
+    grid.column(at: 0).xPlacement = .trailing
+    grid.column(at: 1).xPlacement = .leading
+    grid.yPlacement = .center
+    let content = NSView()
+    window.contentView = content
+    grid.translatesAutoresizingMaskIntoConstraints = false
+    content.addSubview(grid)
+    NSLayoutConstraint.activate([
+      grid.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 24),
+      grid.topAnchor.constraint(equalTo: content.topAnchor, constant: 22),
+      grid.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -24),
+      grid.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -22),
+      grid.widthAnchor.constraint(greaterThanOrEqualToConstant: 300),
+      intervalPicker.widthAnchor.constraint(equalToConstant: 120),
+      dockPicker.widthAnchor.constraint(equalTo: intervalPicker.widthAnchor)
+    ])
+    window.setContentSize(content.fittingSize)
+    window.center()
+    return window
   }
 
   func makeAboutItem(info: [String: Any] = Bundle.main.infoDictionary ?? [:],
@@ -242,34 +255,22 @@ final class StatusBarController: NSObject {
     }
   }
 
-  @objc private func selectHalfSecond() {
-    preferences.refreshIntervalSeconds = 0.5
+  @objc private func selectInterval() {
+    let index = intervalPicker.indexOfSelectedItem
+    guard intervals.indices.contains(index) else { return }
+    preferences.refreshIntervalSeconds = intervals[index]
     refreshIntervalChecks()
   }
 
-  @objc private func selectOneSecond() {
-    preferences.refreshIntervalSeconds = 1
-    refreshIntervalChecks()
-  }
-
-  @objc private func selectTwoSeconds() {
-    preferences.refreshIntervalSeconds = 2
-    refreshIntervalChecks()
-  }
-
-  @objc private func selectFiveSeconds() {
-    preferences.refreshIntervalSeconds = 5
-    refreshIntervalChecks()
+  private func refreshDockControls() {
+    showInDock.state = preferences.showInDock ? .on : .off
+    dockPicker.selectItem(withTitle: preferences.dockMetric.rawValue.uppercased())
   }
 
   private func refreshDock() {
     let metric = preferences.dockMetric
     selectedDockMetric = preferences.showInDock ? metric : nil
-    showInDock.state = preferences.showInDock ? .on : .off
-    for item in dockMenu.items {
-      guard let choice = item.representedObject as? Preferences.Metric else { continue }
-      item.state = choice == metric ? .on : .off
-    }
+    refreshDockControls()
     displayDock(selectedDockMetric.map { DockReading(metric: $0, snapshot: latestSnapshot, slots: historyView.history.slots) })
   }
 
@@ -278,8 +279,10 @@ final class StatusBarController: NSObject {
     refreshDock()
   }
 
-  @objc private func selectDockMetric(_ sender: NSMenuItem) {
-    guard let metric = sender.representedObject as? Preferences.Metric else { return }
+  @objc private func selectDockMetric() {
+    let index = dockPicker.indexOfSelectedItem
+    guard Preferences.Metric.allCases.indices.contains(index) else { return }
+    let metric = Preferences.Metric.allCases[index]
     preferences.dockMetric = metric
     refreshDock()
   }
@@ -288,6 +291,7 @@ final class StatusBarController: NSObject {
     // Already registered but unapproved: re-registering does nothing useful,
     // the user has to approve it in System Settings.
     if loginItem.state == .requiresApproval {
+      refreshLoginItemState()
       loginItem.openSystemSettings()
       return
     }
@@ -302,8 +306,8 @@ final class StatusBarController: NSObject {
 
   private func presentLoginItemError(_ error: Error) {
     let alert = NSAlert()
-    alert.messageText = "Could not change the login item"
-    alert.informativeText = """
+    alert.messageText = ukrainian ? "Не вдалося змінити автозапуск" : "Could not change the login item"
+    alert.informativeText = ukrainian ? error.localizedDescription + "\n\nПеремістіть minimon.app у /Applications і повторіть спробу." : """
       \(error.localizedDescription)
 
       Registration usually fails when the app runs from outside /Applications. \
@@ -353,5 +357,22 @@ extension StatusBarController: NSMenuDelegate {
 
   func menuDidClose(_ menu: NSMenu) {
     for (_, reading) in metricRows { reading.removeFromSuperview() }
+  }
+}
+
+extension StatusBarController: NSWindowDelegate {
+  func windowDidBecomeKey(_ notification: Notification) {
+    refreshLoginItemState()
+  }
+}
+
+private final class SettingsWindow: NSWindow {
+  override func performKeyEquivalent(with event: NSEvent) -> Bool {
+    if event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command,
+       event.charactersIgnoringModifiers == "w" {
+      performClose(nil)
+      return true
+    }
+    return super.performKeyEquivalent(with: event)
   }
 }

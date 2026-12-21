@@ -13,11 +13,17 @@ final class DockTests: XCTestCase {
     XCTAssertEqual(prefs.dockMetric, .cpu)
     var output: [DockReading?] = []
     let controller = StatusBarController(preferences: prefs, locale: Locale(identifier: "en")) { output.append($0) }
-    let settings = try XCTUnwrap(controller.menu.item(withTitle: "Settings")?.submenu)
-    let menu = try XCTUnwrap(settings.item(withTitle: "Dock Icon")?.submenu)
+    let settings = try XCTUnwrap(controller.menu.item(withTitle: "Settings…"))
+    controller.menu.performActionForItem(at: controller.menu.index(of: settings))
+    defer { controller.settingsWindow?.close() }
     func choose(_ title: String) throws {
-      let item = try XCTUnwrap(menu.item(withTitle: title))
-      menu.performActionForItem(at: menu.index(of: item))
+      if title == "Show in Dock" {
+        controller.showInDock.performClick(nil)
+      } else {
+        let picker = controller.dockPicker
+        picker.select(try XCTUnwrap(picker.item(withTitle: title)))
+        XCTAssertTrue(picker.sendAction(picker.action, to: picker.target))
+      }
     }
 
     controller.update(with: Snapshot(cpu: 0.25, gpu: nil, ram: 0.95, memory: MemorySample(pressure: .normal)))
@@ -30,7 +36,8 @@ final class DockTests: XCTestCase {
     XCTAssertEqual(output.last??.value, "0%")
     try choose("RAM")
     XCTAssertEqual(output.last??.value, "95%")
-    XCTAssertEqual(menu.items.filter { $0.state == .on }.map(\.title), ["Show in Dock", "RAM"])
+    XCTAssertEqual(controller.showInDock.state, .on)
+    XCTAssertEqual(controller.dockPicker.titleOfSelectedItem, "RAM")
     XCTAssertEqual(prefs.metricVisibility, .defaults)
     let restored = Preferences(defaults: defaults)
     XCTAssertTrue(restored.showInDock)
