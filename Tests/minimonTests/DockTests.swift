@@ -110,10 +110,54 @@ final class DockTests: XCTestCase {
     }
   }
 
+  func testCPUAndRAMReachEveryEdgeAtDockSizes() throws {
+    let sample = Snapshot(cpuUsage: CPUUsage(total: 1, system: 0.5), gpu: nil, ram: 0.5)
+    for size in [16, 24, 32, 48, 64, 128] {
+      for scale in [1, 2] {
+        let pixels = size * scale
+        for metric in [Preferences.Metric.cpu, .ram] {
+          let view = DockMetricView(reading: DockReading(metric: metric, snapshot: sample))
+          let tile = try renderTile(view, size: size, scale: scale)
+          let missing = DockMetricView(reading: DockReading(metric: metric, snapshot: nil))
+          let blank = try renderTile(missing, size: size, scale: scale)
+          let last = pixels - 1
+          for index in 0..<pixels {
+            for (x, y) in [(0, index), (last, index), (index, 0), (index, last)] {
+              let color = try XCTUnwrap(tile.colorAt(x: x, y: y)?.usingColorSpace(.sRGB))
+              let background = try XCTUnwrap(blank.colorAt(x: x, y: y)?.usingColorSpace(.sRGB))
+              let expected: Bool
+              if metric == .cpu {
+                // Bitmap rows start at the top. User sits above System.
+                expected = y < pixels / 2
+                  ? color.greenComponent > color.redComponent
+                  : color.redComponent > color.greenComponent
+              } else {
+                expected = x < pixels / 2
+                  ? color.redComponent > 0.95
+                  : abs(color.redComponent - 0.23) < 0.05
+              }
+              guard expected, color.alphaComponent == 1, background.alphaComponent == 1,
+                    background.redComponent == 0, background.greenComponent == 0,
+                    background.blueComponent == 0 else {
+                return XCTFail("\(metric) at \(size) pt @\(scale)x, pixel (\(x), \(y)): \(color), missing: \(background)")
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+
   private func gpuBitmap(_ peaks: [Double?], size: Int, scale: Int) throws -> NSBitmapImageRep {
     let sample = Snapshot(cpu: 0, gpu: peaks.last ?? nil, ram: 0)
     let slots = peaks.map { LoadHistory.Slot(gpu: $0) }
     let view = DockMetricView(reading: DockReading(metric: .gpu, snapshot: sample, slots: slots))
+    let bitmap = try renderTile(view, size: size, scale: scale)
+    XCTAssertEqual(view.accessibilityLabel(), "GPU " + view.reading.value)
+    return bitmap
+  }
+
+  private func renderTile(_ view: DockMetricView, size: Int, scale: Int) throws -> NSBitmapImageRep {
     view.setFrameSize(NSSize(width: size, height: size))
     let bitmap = try XCTUnwrap(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: size * scale,
       pixelsHigh: size * scale, bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true,
@@ -124,7 +168,6 @@ final class DockTests: XCTestCase {
     NSGraphicsContext.current = context
     context.cgContext.scaleBy(x: CGFloat(scale), y: CGFloat(scale))
     view.draw(view.bounds)
-    XCTAssertEqual(view.accessibilityLabel(), "GPU " + view.reading.value)
     return bitmap
   }
 
