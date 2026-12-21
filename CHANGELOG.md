@@ -4,7 +4,14 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-## [Unreleased] — 0.0.7
+## [Unreleased]
+
+### Changed
+
+The CPU and RAM Dock icons now fill the entire square with straight edges
+and no outer padding, matching the GPU icon.
+
+## [0.0.7] — 2026-12-19
 
 ### Changed
 

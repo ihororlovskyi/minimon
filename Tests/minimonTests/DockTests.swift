@@ -69,10 +69,9 @@ final class DockTests: XCTestCase {
           let center = try XCTUnwrap(rep.colorAt(x: rep.pixelsWide / 2, y: rep.pixelsHigh / 2)?.usingColorSpace(.sRGB))
           XCTAssertGreaterThan(center.greenComponent, 0.1)
           XCTAssertEqual(center.redComponent, center.blueComponent, accuracy: 0.05)
-        } else {
-          if let placeholder { XCTAssertEqual(data, placeholder) }
-          placeholder = data
         }
+        if let placeholder { XCTAssertEqual(data, placeholder) }
+        placeholder = data
         XCTAssertTrue(missing.accessibilityLabel()?.contains(metric.rawValue.uppercased() + " N/A") == true)
       }
     }
@@ -112,11 +111,12 @@ final class DockTests: XCTestCase {
 
   func testCPUAndRAMReachEveryEdgeAtDockSizes() throws {
     let sample = Snapshot(cpuUsage: CPUUsage(total: 1, system: 0.5), gpu: nil, ram: 0.5)
+    let slots = Array(repeating: LoadHistory.Slot(cpuUsage: sample.cpuUsage), count: 16)
     for size in [16, 24, 32, 48, 64, 128] {
       for scale in [1, 2] {
         let pixels = size * scale
         for metric in [Preferences.Metric.cpu, .ram] {
-          let view = DockMetricView(reading: DockReading(metric: metric, snapshot: sample))
+          let view = DockMetricView(reading: DockReading(metric: metric, snapshot: sample, slots: slots))
           let tile = try renderTile(view, size: size, scale: scale)
           let missing = DockMetricView(reading: DockReading(metric: metric, snapshot: nil))
           let blank = try renderTile(missing, size: size, scale: scale)
