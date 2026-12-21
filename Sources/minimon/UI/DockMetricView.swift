@@ -77,9 +77,9 @@ final class DockMetricView: NSView {
     context.translateBy(x: bounds.midX - 64 * scale, y: bounds.midY - 64 * scale)
     context.scaleBy(x: scale, y: scale)
     NSColor.black.setFill()
+    let square = NSRect(x: 0, y: 0, width: 128, height: 128)
+    square.fill()
     if reading.metric == .gpu {
-      let square = NSRect(x: 0, y: 0, width: 128, height: 128)
-      square.fill()
       if reading.gpuPeaks.allSatisfy({ $0 == nil }) {
         drawUnavailable()
       } else {
@@ -88,18 +88,15 @@ final class DockMetricView: NSView {
       return
     }
 
-    let tile = NSRect(x: 6, y: 6, width: 116, height: 116)
-    NSBezierPath(roundedRect: tile, xRadius: 23, yRadius: 23).fill()
     guard let percent = reading.percent else {
       drawUnavailable()
       return
     }
 
-    let chart = tile.insetBy(dx: 10, dy: 14)
     if reading.metric == .cpu {
-      drawCPU(in: chart)
+      drawCPU(in: square)
     } else {
-      drawRAM(percent, in: chart)
+      drawRAM(percent, in: square)
     }
   }
 
@@ -172,19 +169,14 @@ final class DockMetricView: NSView {
   }
 
   private func drawRAM(_ percent: Int, in rect: NSRect) {
-    let track = rect.insetBy(dx: 0, dy: 24)
-    let outline = NSBezierPath(roundedRect: track, xRadius: 8, yRadius: 8)
     NSColor(white: 0.23, alpha: 1).setFill()
-    outline.fill()
-    NSGraphicsContext.saveGraphicsState()
-    defer { NSGraphicsContext.restoreGraphicsState() }
-    outline.addClip()
+    rect.fill()
     switch reading.pressure {
     case .critical: NSColor.systemRed.setFill()
     case .warning: NSColor.systemYellow.setFill()
     default: NSColor.white.setFill()
     }
-    var fill = track
+    var fill = rect
     fill.size.width *= CGFloat(percent) / 100
     fill.fill()
   }
