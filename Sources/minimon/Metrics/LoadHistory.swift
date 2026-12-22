@@ -34,7 +34,7 @@ struct MemorySample: Equatable, Sendable {
 /// Five-second peaks keep brief warnings visible across refresh rates.
 /// Empty slots stay empty after sleep or when a driver omits its counters.
 struct LoadHistory {
-  struct Slot {
+  struct Slot: Equatable {
     var pressure: MemoryPressure?
     var cpuUsage: CPUUsage?
     var cpu: Double? { cpuUsage?.total }

@@ -6,10 +6,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.0.8] — 2026-12-22
+
+### Added
+
+- Toggle Swap in the menu to show rounded GB beside CPU, GPU and RAM. The menu keeps the detailed reading.
+- Open Settings for the refresh interval, Dock display and Launch at Login. Check for Updates contacts GitHub only on request.
+
 ### Changed
 
-The CPU and RAM Dock icons now fill the entire square with straight edges
-and no outer padding, matching the GPU icon.
+- Follow CPU System and User load in red and green, and GPU load in cyan. Square Dock icons now use the same graphs without text.
+- The RAM chart in the menu and Dock tracks five minutes of macOS memory pressure. The percentage still shows RAM in use. Missing samples leave gaps.
+- About Minimon opens the native macOS panel again. The menu shows the installed version.
 
 ## [0.0.7] — 2026-12-19
 
@@ -138,7 +146,8 @@ Initial release.
 - `scripts/update-cask.sh` — bumps `version` / `sha256` in the tap cask.
 - Homebrew tap at [`ihororlovskyi/homebrew-tap`](https://github.com/ihororlovskyi/homebrew-tap), installable via `brew install --cask chipbar`.
 
-[Unreleased]: https://github.com/ihororlovskyi/minimon/compare/v0.0.7...HEAD
+[Unreleased]: https://github.com/ihororlovskyi/minimon/compare/v0.0.8...HEAD
+[0.0.8]: https://github.com/ihororlovskyi/minimon/compare/v0.0.7...v0.0.8
 [0.0.7]: https://github.com/ihororlovskyi/minimon/compare/v0.0.6...v0.0.7
 [0.0.6]: https://github.com/ihororlovskyi/minimon/compare/v0.2.0...v0.0.6
 [0.2.0]: https://github.com/ihororlovskyi/minimon/compare/v0.1.3...v0.2.0

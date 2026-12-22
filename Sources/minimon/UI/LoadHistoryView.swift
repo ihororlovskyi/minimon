@@ -3,58 +3,119 @@ import AppKit
 @MainActor
 final class LoadHistoryView: NSView {
   private(set) var history = LoadHistory()
-  private var swap = "Unavailable"
-
+  // A disabled layout anchor keeps the native rows aligned with the history axis.
   init() {
-    super.init(frame: NSRect(x: 0, y: 0, width: 372, height: 24))
-    setAccessibilityElement(true)
-    setAccessibilityRole(.staticText)
+    super.init(frame: NSRect(x: 0, y: 0, width: MenuValueColumn.minimumWidth, height: 1))
+    setAccessibilityElement(false)
   }
 
   required init?(coder: NSCoder) { nil }
 
   func update(_ sample: Snapshot) {
     history.record(sample, at: Date.timeIntervalSinceReferenceDate)
-    swap = sample.memory.swapBytes.map {
-      ByteCountFormatter.string(fromByteCount: Int64(clamping: $0), countStyle: .memory)
-    } ?? "Unavailable"
-    setAccessibilityLabel("Swap used: \(swap). CPU, GPU and RAM usage history: 5 minutes, 5 second peaks.")
+  }
+
+  // The native title column includes the widest chart label (RAM).
+  static let titleEnd: CGFloat = 53.5
+  static let gutter: CGFloat = 8
+  static let chartStart = titleEnd + gutter
+  static let segmentPitch: CGFloat = 2
+  static let chartHeight: CGFloat = 20
+  static let chartEnd = chartStart + CGFloat(LoadHistory.count) * segmentPitch
+
+  static func chartRect(in bounds: NSRect, scale: CGFloat) -> NSRect {
+    NSRect(x: (chartStart * scale).rounded() / scale, y: bounds.midY - chartHeight / 2,
+           width: chartEnd - chartStart, height: chartHeight)
+  }
+}
+
+@MainActor
+enum MenuValueColumn {
+  static let font = NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .regular)
+
+  static let minimumWidth: CGFloat = 235
+  static let start = LoadHistoryView.chartEnd + 1
+  static let trailingInset: CGFloat = 13
+
+  static func width(for values: [String]) -> CGFloat {
+    let widest = values.map { ($0 as NSString).size(withAttributes: [.font: font]).width }.max() ?? 0
+    return max(minimumWidth, start + ceil(widest) + trailingInset)
+  }
+
+  static func rect(in bounds: NSRect, spansChart: Bool = false) -> NSRect {
+    let start = spansChart ? LoadHistoryView.chartStart : Self.start
+    return NSRect(x: start, y: floor(bounds.midY - 9), width: max(0, bounds.maxX - start - trailingInset), height: 17)
+  }
+
+  static func draw(_ value: String, in bounds: NSRect, highlighted: Bool, spansChart: Bool = false, color: NSColor = .labelColor) {
+    let style = NSMutableParagraphStyle()
+    style.alignment = .right
+    style.lineBreakMode = .byClipping
+    // Keep the metric axis independent of long localized commands and missing labels.
+    var area = bounds
+    if spansChart || value.hasSuffix("%") { area.size.width = min(bounds.width, minimumWidth) }
+    let column = rect(in: area, spansChart: spansChart)
+    // A reading may become unavailable during menu tracking, when width is fixed.
+    let fits = (value as NSString).size(withAttributes: [.font: font]).width <= column.width
+    ((fits ? value : "—") as NSString).draw(in: column, withAttributes: [
+      .paragraphStyle: style, .font: font,
+      .foregroundColor: highlighted ? NSColor.selectedMenuItemTextColor : color,
+    ])
+  }
+}
+
+// Only the four metrics need a checkmark gutter. AppKit still owns the
+// underlying menu item, its state, keyboard navigation and accessibility.
+@MainActor
+class MenuReadingView: NSView {
+  var checked = false { didSet { needsDisplay = true } }
+  var highlighted = false { didSet { needsDisplay = true } }
+
+  override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+  override func draw(_ dirtyRect: NSRect) {
+    guard checked else { return }
+    let mark = NSAttributedString(string: "✓", attributes: [
+      .font: NSFont.menuFont(ofSize: 13),
+      .foregroundColor: highlighted ? NSColor.selectedMenuItemTextColor : NSColor.labelColor,
+    ])
+    mark.draw(at: NSPoint(x: 10, y: floor(bounds.midY - mark.size().height / 2)))
+  }
+}
+
+@MainActor
+final class SwapReadingView: MenuReadingView {
+  private(set) var value = "Unavailable"
+  // Keep the original localized value for accessibility and the status item.
+  static func displayValue(_ value: String) -> String {
+    value.replacingOccurrences(of: #"(?<=\d)\h+(?=(?:GB|ГБ)$)"#, with: "", options: .regularExpression)
+  }
+
+  private static let formatter: ByteCountFormatter = {
+    let formatter = ByteCountFormatter()
+    formatter.countStyle = .memory
+    formatter.allowsNonnumericFormatting = false
+    return formatter
+  }()
+
+  func update(bytes: UInt64?, unavailable: String) {
+    value = bytes.map { Self.formatter.string(fromByteCount: Int64(clamping: $0)) } ?? unavailable
     needsDisplay = true
   }
 
   override func draw(_ dirtyRect: NSRect) {
     super.draw(dirtyRect)
-    text("Swap used", y: 3)
-    text(swap, y: 3, right: true)
-  }
-
-  fileprivate static func segment(_ index: Int, y: CGFloat, selected: Bool = false) -> NSRect {
-    let rect = NSRect(x: 92 + CGFloat(index) * 3, y: y, width: 2, height: 13)
-    (selected ? NSColor.black.withAlphaComponent(0.25) : NSColor.labelColor.withAlphaComponent(0.09)).setFill()
-    rect.fill()
-    return rect
-  }
-
-  private func text(_ label: String, y: CGFloat, right: Bool = false) {
-    let style = NSMutableParagraphStyle()
-    style.alignment = right ? .right : .left
-    (label as NSString).draw(in: NSRect(x: 24, y: y, width: bounds.width - 40, height: 17), withAttributes: [
-      .paragraphStyle: style,
-      .font: NSFont.systemFont(ofSize: 11),
-      .foregroundColor: NSColor.secondaryLabelColor,
-    ])
+    // Swap has no graph, so its complete localized amount can extend left.
+    MenuValueColumn.draw(Self.displayValue(value), in: bounds, highlighted: highlighted, spansChart: true)
   }
 }
 
-// Only draw the data. The underlying native item owns the title, checkmark,
-// hit testing, keyboard handling and accessibility.
 @MainActor
-final class MetricReadingView: NSView {
+final class MetricReadingView: MenuReadingView {
   let metric: Preferences.Metric
   private(set) var value = "Unavailable"
   private(set) var slots: [LoadHistory.Slot] = []
   private(set) var valueColor = NSColor.labelColor
-  var highlighted = false { didSet { needsDisplay = true } }
 
   init(_ metric: Preferences.Metric) {
     self.metric = metric
@@ -63,7 +124,6 @@ final class MetricReadingView: NSView {
   }
 
   required init?(coder: NSCoder) { nil }
-  override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
   func update(value: String, slots: [LoadHistory.Slot], pressure: MemoryPressure? = nil) {
     self.value = value
@@ -73,34 +133,10 @@ final class MetricReadingView: NSView {
   }
 
   override func draw(_ dirtyRect: NSRect) {
-    let style = NSMutableParagraphStyle()
-    style.alignment = .right
-    let rect = NSRect(x: 276, y: floor(bounds.midY - 9), width: max(0, bounds.width - 292), height: 17)
-    (value as NSString).draw(in: rect, withAttributes: [
-      .paragraphStyle: style, .font: NSFont.systemFont(ofSize: 12),
-      .foregroundColor: highlighted ? NSColor.selectedMenuItemTextColor : valueColor,
-    ])
-    for (index, slot) in slots.enumerated() {
-      let bar = LoadHistoryView.segment(index, y: bounds.midY - 6.5, selected: highlighted)
-      switch metric {
-      case .cpu:
-        guard let usage = slot.cpuUsage else { continue }
-        let height = max(1, bar.height * usage.total)
-        let systemHeight = usage.total > 0 ? height * usage.system / usage.total : 0
-        NSColor.systemGreen.setFill()
-        NSRect(x: bar.minX, y: bar.minY, width: bar.width, height: height).fill()
-        NSColor.systemRed.setFill()
-        NSRect(x: bar.minX, y: bar.minY, width: bar.width, height: systemHeight).fill()
-      case .gpu:
-        guard let gpu = slot.gpu else { continue }
-        (highlighted ? NSColor.white : NSColor.systemBlue).setFill()
-        NSRect(x: bar.minX, y: bar.minY, width: bar.width, height: max(1, bar.height * gpu)).fill()
-      case .ram:
-        guard let ram = slot.ram else { continue }
-        // Keep usage history independent of the current pressure tint.
-        (highlighted ? NSColor.white : NSColor.systemIndigo).setFill()
-        NSRect(x: bar.minX, y: bar.minY, width: bar.width, height: max(1, bar.height * ram)).fill()
-      }
-    }
+    super.draw(dirtyRect)
+    MenuValueColumn.draw(value, in: bounds, highlighted: highlighted, color: valueColor)
+    let scale = max(1, abs(NSGraphicsContext.current?.cgContext.ctm.a ?? 1))
+    let chart = LoadHistoryView.chartRect(in: bounds, scale: scale)
+    HistoryChart.draw(metric, slots: slots, in: chart, pixel: 1 / scale)
   }
 }

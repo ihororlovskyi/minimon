@@ -85,7 +85,7 @@ final class DockTests: XCTestCase {
     }
   }
 
-  func testGPUGridReachesEveryEdgeAndPreservesTimeRange() throws {
+  func testGPUAreaReachesEveryEdgeAndPreservesTimeRange() throws {
     for size in [16, 24, 32, 48, 64, 128] {
       for scale in [1, 2] {
         let pixels = size * scale
@@ -94,11 +94,11 @@ final class DockTests: XCTestCase {
         for edge in [0, last] {
           XCTAssertTrue(isBlue(full, edge, 0))
           XCTAssertTrue(isBlue(full, edge, last))
-          XCTAssertFalse(isBlue(full, edge, pixels / 2))
-          XCTAssertFalse(isBlue(full, pixels / 2 - 1, edge))
+          XCTAssertTrue(isBlue(full, edge, pixels / 2))
+          XCTAssertTrue(isBlue(full, pixels / 2 - 1, edge))
         }
         let widths = (0..<pixels).map { isBlue(full, $0, 0) }.split(separator: false).map(\.count)
-        XCTAssertEqual(widths.count, min(16, pixels / 2))
+        XCTAssertEqual(widths, [pixels])
         XCTAssertEqual(Set(widths).count, 1)
         var peaks = [Double?](repeating: nil, count: 16)
         peaks[0] = 1
@@ -119,7 +119,7 @@ final class DockTests: XCTestCase {
 
   func testCPUAndRAMReachEveryEdgeAtDockSizes() throws {
     let sample = Snapshot(cpuUsage: CPUUsage(total: 1, system: 0.5), gpu: nil, ram: 0.5)
-    let slots = Array(repeating: LoadHistory.Slot(cpuUsage: sample.cpuUsage), count: 16)
+    let slots = Array(repeating: LoadHistory.Slot(pressure: .critical, cpuUsage: sample.cpuUsage), count: 60)
     for size in [16, 24, 32, 48, 64, 128] {
       for scale in [1, 2] {
         let pixels = size * scale
@@ -140,9 +140,7 @@ final class DockTests: XCTestCase {
                   ? color.greenComponent > color.redComponent
                   : color.redComponent > color.greenComponent
               } else {
-                expected = x < pixels / 2
-                  ? color.redComponent > 0.95
-                  : abs(color.redComponent - 0.23) < 0.05
+                expected = color.redComponent > color.greenComponent && color.redComponent > color.blueComponent
               }
               guard expected, color.alphaComponent == 1, background.alphaComponent == 1,
                     background.redComponent == 0, background.greenComponent == 0,
@@ -192,10 +190,38 @@ final class DockTests: XCTestCase {
     history.record(last, at: 10)
     let cpu = DockReading(metric: .cpu, snapshot: last, slots: history.slots)
     let gpu = DockReading(metric: .gpu, snapshot: last, slots: history.slots)
-    XCTAssertEqual(cpu.cpuPeaks.count, 16)
-    XCTAssertEqual(cpu.cpuPeaks.suffix(3).map { $0?.total }, [0.2, nil, 0.5])
-    XCTAssertEqual(Array(gpu.gpuPeaks.suffix(3)), [0.8, nil, 0.3])
+    XCTAssertEqual(cpu.history.map { $0.cpuUsage }.count, 16)
+    XCTAssertEqual(cpu.history.map { $0.cpuUsage }.suffix(3).map { $0?.total }, [0.2, nil, 0.5])
+    XCTAssertEqual(Array(gpu.history.map { $0.gpu }.suffix(3)), [0.8, nil, 0.3])
     XCTAssertEqual(cpu.value, "50%")
+  }
+
+  func testDockPressureKeepsFiveMinutesAndCurrentState() throws {
+    var history = LoadHistory()
+    let now = Snapshot(cpu: 0, gpu: 0, ram: 0.78, memory: MemorySample(pressure: .normal))
+    for i in 0..<60 where i != 30 {
+      let level: MemoryPressure = i == 0 ? .critical : (i == 20 ? .warning : .normal)
+      history.record(Snapshot(cpu: 0, gpu: 0, ram: 0.78, memory: MemorySample(pressure: level)), at: Double(i * 5))
+    }
+    let reading = DockReading(metric: .ram, snapshot: now, slots: history.slots)
+    XCTAssertEqual(reading.pressure, .normal)
+    XCTAssertEqual(reading.history.count, 60)
+    XCTAssertNil(reading.history[30].pressure)
+    let view = DockMetricView(reading: reading)
+    for size in [16, 32, 64, 128] {
+      for scale in [1, 2] {
+        let tile = try renderTile(view, size: size, scale: scale)
+        let n = size * scale
+        let first = try XCTUnwrap(tile.colorAt(x: 0, y: 0)?.usingColorSpace(.sRGB))
+        XCTAssertGreaterThan(first.redComponent, first.greenComponent)
+        let last = try XCTUnwrap(tile.colorAt(x: n - 1, y: n - 1)?.usingColorSpace(.sRGB))
+        XCTAssertGreaterThan(last.greenComponent, last.redComponent)
+        if n >= 60 {
+          let gap = try XCTUnwrap(tile.colorAt(x: n / 2, y: n - 1)?.usingColorSpace(.sRGB))
+          XCTAssertEqual(gap.greenComponent, 0)
+        }
+      }
+    }
   }
 
   func testRAMColorUsesPressureAndDoesNotLeakIntoCPUOrGPU() throws {
@@ -207,7 +233,7 @@ final class DockTests: XCTestCase {
       view.cacheDisplay(in: view.bounds, to: bitmap)
       return try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
     }
-    XCTAssertEqual(try render(.ram, nil), try render(.ram, .normal))
+    XCTAssertNotEqual(try render(.ram, nil), try render(.ram, .normal))
     XCTAssertNotEqual(try render(.ram, .normal), try render(.ram, .warning))
     XCTAssertNotEqual(try render(.ram, .warning), try render(.ram, .critical))
     for metric in [Preferences.Metric.cpu, .gpu] {

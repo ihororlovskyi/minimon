@@ -11,12 +11,18 @@ final class StatusBarController: NSObject {
   private let cpuItem = NSMenuItem(title: "CPU", action: nil, keyEquivalent: "")
   private let gpuItem = NSMenuItem(title: "GPU", action: nil, keyEquivalent: "")
   private let ramItem = NSMenuItem(title: "RAM", action: nil, keyEquivalent: "")
+  private let updateCheck: UpdateCheck
+  private let about = NSMenuItem()
+  let versionLabel = AboutVersionLabel(labelWithString: "")
+  private let swapItem = NSMenuItem(title: "Swap", action: nil, keyEquivalent: "")
+  let swapReading = SwapReadingView(frame: .zero)
   private let intervals = [0.5, 1, 2, 5]
   let intervalPicker = NSPopUpButton()
   let dockPicker = NSPopUpButton()
   let showInDock = NSButton(checkboxWithTitle: "", target: nil, action: nil)
   let loginButton = NSButton(checkboxWithTitle: "", target: nil, action: nil)
   private(set) var settingsWindow: NSWindow?
+  private let locale: Locale
   private let ukrainian: Bool
   private let loginItem = LoginItem()
   let cpuReading = MetricReadingView(.cpu)
@@ -24,6 +30,9 @@ final class StatusBarController: NSObject {
   let ramReading = MetricReadingView(.ram)
   private var metricRows: [(NSMenuItem, MetricReadingView)] {
     [(cpuItem, cpuReading), (gpuItem, gpuReading), (ramItem, ramReading)]
+  }
+  private var readingRows: [(NSMenuItem, MenuReadingView)] {
+    metricRows.map { ($0.0, $0.1) } + [(swapItem, swapReading)]
   }
   private let historyView = LoadHistoryView()
   private let preferences: Preferences
@@ -33,7 +42,10 @@ final class StatusBarController: NSObject {
   private var selectedDockMetric: Preferences.Metric?
 
   init(preferences: Preferences, locale: Locale = AboutInfo.menuLocale(),
+       updateCheck: UpdateCheck? = nil,
        displayDock: @escaping @MainActor (DockReading?) -> Void = { DockMetricView.display($0) }) {
+    self.updateCheck = updateCheck ?? UpdateCheck()
+    self.locale = locale
     self.ukrainian = locale.language.languageCode?.identifier == "uk"
     self.displayDock = displayDock
     self.preferences = preferences
@@ -64,15 +76,37 @@ final class StatusBarController: NSObject {
       displayDock(DockReading(metric: metric, snapshot: snapshot, slots: historyView.history.slots))
     }
     view.update(with: snapshot)
+    refreshSwapReading()
+    if preferences.metricVisibility.swap { resizeStatusItem() }
     updateStatusAccessibility()
     let slots = historyView.history.slots
     cpuReading.update(value: snapshot.cpu.map(percent) ?? "Unavailable", slots: slots)
     gpuReading.update(value: snapshot.gpu.map(percent) ?? "Unavailable", slots: slots)
     ramReading.update(value: snapshot.ram.map(percent) ?? "Unavailable", slots: slots, pressure: snapshot.memory.pressure)
+    if historyView.window == nil { sizeMenuForReadings() }
     for (item, reading) in metricRows {
       let split = reading === cpuReading ? snapshot.cpuUsage.map { " (\($0.breakdown))" } ?? "" : ""
-      let pressure = reading === ramReading ? " used, memory pressure \(snapshot.memory.pressure?.label ?? "Unavailable")" : ""
-      item.setAccessibilityLabel("\(item.title): \(reading.value)\(split)\(pressure), show in menu bar")
+      if reading === ramReading {
+        let level = snapshot.memory.pressure
+        let description: String
+        if ukrainian {
+          let state: String
+          switch level {
+          case .normal: state = "нормальний"
+          case .warning: state = "попередження"
+          case .critical: state = "критичний"
+          case nil: state = "недоступно"
+          }
+          description = "Тиск на пам’ять: \(state). Графік показує найвищий рівень за кожні 5 секунд протягом 5 хвилин."
+          item.setAccessibilityLabel("RAM: зайнято \(reading.value). \(description) Показувати в меню.")
+        } else {
+          description = "Memory pressure: \(level?.label ?? "Unavailable"). Chart: highest pressure every 5 seconds over 5 minutes."
+          item.setAccessibilityLabel("RAM: \(reading.value) used. \(description) Show in menu bar.")
+        }
+        item.toolTip = description
+      } else {
+        item.setAccessibilityLabel("\(item.title): \(reading.value)\(split), show in menu bar")
+      }
     }
   }
 
@@ -85,7 +119,13 @@ final class StatusBarController: NSObject {
     if visible.ram {
       labels.append("RAM \(snapshot.ram.map(percent) ?? "Unavailable") used, memory pressure \(snapshot.memory.pressure?.label ?? "Unavailable")")
     }
+    if visible.swap { labels.append("Swap used " + swapReading.value) }
     statusItem.button?.setAccessibilityLabel(labels.joined(separator: ", "))
+  }
+
+  private func refreshSwapReading() {
+    swapReading.update(bytes: latestSnapshot?.memory.swapBytes, unavailable: ukrainian ? "Недоступно" : "Unavailable")
+    swapItem.setAccessibilityLabel("Swap used: \(swapReading.value), show in menu bar. CPU and GPU usage history: 5 minutes, 5 second peaks.")
   }
 
   func refreshIntervalChecks() {
@@ -99,9 +139,21 @@ final class StatusBarController: NSObject {
     cpuItem.state = visibility.cpu ? .on : .off
     gpuItem.state = visibility.gpu ? .on : .off
     ramItem.state = visibility.ram ? .on : .off
+    swapItem.state = visibility.swap ? .on : .off
+    for (item, reading) in readingRows {
+      reading.checked = item.state == .on
+      let on = ukrainian ? "Увімкнено" : "Checked"
+      let off = ukrainian ? "Вимкнено" : "Unchecked"
+      item.setAccessibilityValueDescription(reading.checked ? on : off)
+    }
     view.update(visibility: visibility)
     updateStatusAccessibility()
-    let width = StatusBarView.width(for: visibility)
+    resizeStatusItem()
+  }
+
+  private func resizeStatusItem() {
+    let width = view.intrinsicContentSize.width
+    guard statusItem.length != width else { return }
     statusItem.length = width
     view.frame = statusItem.button?.bounds ?? NSRect(x: 0, y: 0, width: width, height: NSStatusBar.system.thickness)
   }
@@ -128,6 +180,14 @@ final class StatusBarController: NSObject {
   }
 
   private func buildMenu(locale: Locale) {
+    // Avoid reserving a state column beside every command. Indent just
+    // the metric titles and draw their checks with the data overlays.
+    menu.showsStateColumn = false
+    for (item, _) in readingRows {
+      item.indentationLevel = 1
+      item.onStateImage = nil
+      item.offStateImage = nil
+    }
     cpuItem.target = self
     cpuItem.action = #selector(toggleCPU)
     gpuItem.target = self
@@ -140,15 +200,37 @@ final class StatusBarController: NSObject {
       item.setAccessibilityLabel("\(item.title): Unavailable, show in menu bar")
       menu.addItem(item)
     }
+    swapItem.target = self
+    swapItem.action = #selector(toggleSwap)
+    swapItem.toolTip = "Show Swap in the menu bar"
+    swapReading.setAccessibilityElement(false)
+    refreshSwapReading()
+    menu.addItem(swapItem)
     let history = NSMenuItem()
+    history.isEnabled = false
+    history.setAccessibilityElement(false)
     history.view = historyView
     menu.addItem(history)
     menu.addItem(.separator())
 
+    about.title = AboutInfo.title(locale: locale)
+    about.action = #selector(showAbout)
+    menu.addItem(about)
+    about.target = self
+    let info = Bundle.main.infoDictionary ?? [:]
+    versionLabel.stringValue = AboutInfo.displayVersion(info: info)
+    versionLabel.font = menu.font ?? .menuFont(ofSize: 0)
+    versionLabel.textColor = .tertiaryLabelColor
+    versionLabel.setAccessibilityElement(false)
+    versionLabel.sizeToFit()
+    let heading = [about.title, versionLabel.stringValue].filter { !$0.isEmpty }.joined(separator: " ")
+    about.setAccessibilityLabel([heading, AboutInfo.dateLine(info: info, locale: locale)].compactMap { $0 }.joined(separator: ", "))
+
+    menu.addItem(.separator())
     let settings = menu.addItem(withTitle: ukrainian ? "Налаштування…" : "Settings…",
                                 action: #selector(openSettings), keyEquivalent: ",")
     settings.target = self
-    menu.addItem(makeAboutItem(locale: locale))
+    menu.addItem(updateCheck.item(ukrainian: ukrainian))
 
     menu.addItem(.separator())
     let quit = NSMenuItem(title: "Quit Minimon", action: #selector(quitApp), keyEquivalent: "q")
@@ -220,33 +302,42 @@ final class StatusBarController: NSObject {
     return window
   }
 
-  func makeAboutItem(info: [String: Any] = Bundle.main.infoDictionary ?? [:],
-                     locale: Locale = AboutInfo.menuLocale()) -> NSMenuItem {
-    let title = AboutInfo.title(locale: locale)
-    let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
-    let submenu = NSMenu(title: title)
-    submenu.autoenablesItems = false
-    // Arrow keys skip disabled rows. Announce their contents on the parent.
-    let details = AboutInfo.lines(info: info, locale: locale, name: title)
-    item.setAccessibilityLabel(details.joined(separator: ", "))
-    for line in AboutInfo.lines(info: info, locale: locale) {
-      submenu.addItem(withTitle: line, action: nil, keyEquivalent: "").isEnabled = false
+  private var aboutPanel: NSWindow?
+
+  @objc private func showAbout() {
+    NSApp.activate(ignoringOtherApps: true)
+    if let aboutPanel {
+      aboutPanel.makeKeyAndOrderFront(nil)
+      return
     }
-    let github = submenu.addItem(withTitle: "GitHub", action: #selector(openRepository), keyEquivalent: "")
-    github.target = self
-    item.submenu = submenu
-    return item
+    let visible = NSApp.windows.filter(\.isVisible)
+    NSApp.orderFrontStandardAboutPanel(options: Self.aboutOptions(locale: locale))
+    // AppKit owns the initial presentation. Reuse this same panel on subsequent
+    // menu actions so reopening never races the panel's deferred release.
+    if let panel = NSApp.windows.first(where: { $0.isVisible && $0.canBecomeKey && !visible.contains($0) }) {
+      panel.isReleasedWhenClosed = false
+      aboutPanel = panel
+    }
   }
 
-  @objc private func openRepository() {
-    NSWorkspace.shared.open(Self.repositoryURL)
+  static func aboutOptions(info: [String: Any] = Bundle.main.infoDictionary ?? [:],
+                           locale: Locale) -> [NSApplication.AboutPanelOptionKey: Any] {
+    return [
+      .applicationName: "Minimon",
+      .applicationVersion: AboutInfo.versionBlock(info: info, locale: locale),
+      // Omitting this key lets AppKit append CFBundleVersion in parentheses.
+      .version: "",
+      .credits: AboutInfo.credits(repositoryURL: repositoryURL, locale: locale),
+    ]
   }
 
   @objc private func toggleCPU() { toggle(.cpu, item: cpuItem) }
   @objc private func toggleGPU() { toggle(.gpu, item: gpuItem) }
   @objc private func toggleRAM() { toggle(.ram, item: ramItem) }
 
-  private func toggle(_ metric: Preferences.Metric, item: NSMenuItem) {
+  @objc private func toggleSwap() { toggle(.swap, item: swapItem) }
+
+  private func toggle(_ metric: Preferences.MenuMetric, item: NSMenuItem) {
     let nextVisible = item.state != .on
     if preferences.setMetricVisible(metric, nextVisible) {
       refreshVisibilityChecks()
@@ -327,6 +418,14 @@ final class StatusBarController: NSObject {
 }
 
 extension StatusBarController: NSMenuDelegate {
+  func menuNeedsUpdate(_ menu: NSMenu) { sizeMenuForReadings() }
+
+  private func sizeMenuForReadings() {
+    let values = metricRows.map { $0.1.value }
+    let width = MenuValueColumn.width(for: values)
+    if historyView.frame.width != width { historyView.setFrameSize(NSSize(width: width, height: 1)) }
+  }
+
   func menuWillOpen(_ menu: NSMenu) {
     refreshLoginItemState()
     // AppKit lays out the popup after menuWillOpen. Use the native item's
@@ -339,24 +438,33 @@ extension StatusBarController: NSMenuDelegate {
   private func positionMenuReadings() {
     guard let window = historyView.window,
           let content = window.contentView else { return }
-    // Use the footer's horizontal bounds so all three time axes share the
-    // same origin even when AppKit insets custom views between native rows.
-    let footer = historyView.convert(historyView.bounds, to: content)
-    for (item, reading) in metricRows {
+    // Localized commands can make native rows wider than the sizing anchor.
+    // Align readings to the actual row edges, just like the About version.
+    for (item, reading) in readingRows {
       let frame = content.convert(window.convertFromScreen(item.accessibilityFrame()), from: nil)
       guard frame.intersects(content.bounds) else { continue }
-      reading.frame = NSRect(x: footer.minX, y: frame.minY, width: footer.width, height: frame.height)
+      reading.frame = frame
       reading.highlighted = item.isHighlighted
       content.addSubview(reading)
     }
+    guard !versionLabel.stringValue.isEmpty else { return }
+    let row = content.convert(window.convertFromScreen(about.accessibilityFrame()), from: nil)
+    guard row.intersects(content.bounds) else { return }
+    // Match the trailing shortcut inset, including the label's text padding.
+    versionLabel.setFrameOrigin(NSPoint(x: row.maxX - 11 - versionLabel.frame.width,
+                                        y: floor(row.midY - versionLabel.frame.height / 2)))
+    versionLabel.textColor = about.isHighlighted ? .selectedMenuItemTextColor : .tertiaryLabelColor
+    content.addSubview(versionLabel)
   }
 
   func menu(_ menu: NSMenu, willHighlight item: NSMenuItem?) {
-    for (row, reading) in metricRows { reading.highlighted = row === item }
+    versionLabel.textColor = item === about ? .selectedMenuItemTextColor : .tertiaryLabelColor
+    for (row, reading) in readingRows { reading.highlighted = row === item }
   }
 
   func menuDidClose(_ menu: NSMenu) {
-    for (_, reading) in metricRows { reading.removeFromSuperview() }
+    versionLabel.removeFromSuperview()
+    for (_, reading) in readingRows { reading.removeFromSuperview() }
   }
 }
 
@@ -375,4 +483,9 @@ private final class SettingsWindow: NSWindow {
     }
     return super.performKeyEquivalent(with: event)
   }
+}
+
+// The native About item owns the entire hit area and announces the version.
+final class AboutVersionLabel: NSTextField {
+  override func hitTest(_ point: NSPoint) -> NSView? { nil }
 }
