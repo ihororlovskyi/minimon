@@ -105,7 +105,10 @@ final class StatusBarController: NSObject {
         }
         item.toolTip = description
       } else {
-        item.setAccessibilityLabel("\(item.title): \(reading.value)\(split), show in menu bar")
+        let history = ukrainian
+          ? "Піки за кожні 5 секунд протягом 5 хвилин. Показувати в меню."
+          : "Chart: 5 second peaks over 5 minutes. Show in menu bar."
+        item.setAccessibilityLabel("\(item.title): \(reading.value)\(split). \(history)")
       }
     }
   }
@@ -125,7 +128,9 @@ final class StatusBarController: NSObject {
 
   private func refreshSwapReading() {
     swapReading.update(bytes: latestSnapshot?.memory.swapBytes, unavailable: ukrainian ? "Недоступно" : "Unavailable")
-    swapItem.setAccessibilityLabel("Swap used: \(swapReading.value), show in menu bar. CPU and GPU usage history: 5 minutes, 5 second peaks.")
+    swapItem.setAccessibilityLabel(ukrainian
+      ? "Використано Swap: \(swapReading.value). Показувати в меню."
+      : "Swap used: \(swapReading.value), show in menu bar.")
   }
 
   func refreshIntervalChecks() {

@@ -202,7 +202,9 @@ final class HistoryMenuTests: XCTestCase {
           } else {
             XCTAssertGreaterThan(ink(x, bottom), 0)
             if (index == 22 || index == 23) && metric != .ram {
-              XCTAssertEqual(ink(x, bottom - 1), 0)
+              // The last zero shares an antialiased slope with the next full sample.
+              if index == 22 { XCTAssertEqual(ink(x, bottom - 1), 0) }
+              if index == 23 { XCTAssertEqual(ink(x, scale), 0) }
             } else {
               XCTAssertGreaterThan(ink(x + scale, scale), 0)
               XCTAssertGreaterThan(ink(x + 2 * scale - 1, bottom), 0)
@@ -477,6 +479,12 @@ final class HistoryMenuTests: XCTestCase {
       XCTAssertTrue(label.contains(uk ? "зайнято 100%" : "100% used"))
       XCTAssertTrue(label.contains(uk ? "Тиск на пам’ять: недоступно" : "Memory pressure: Unavailable"))
       XCTAssertTrue(label.contains(uk ? "5 хвилин" : "5 minutes"))
+      for item in menu.items.prefix(2) {
+        XCTAssertTrue(item.accessibilityLabel()?.contains(uk ? "5 хвилин" : "5 minutes") == true)
+      }
+      let swapAX = try XCTUnwrap(menu.items[3].accessibilityLabel())
+      XCTAssertTrue(swapAX.hasPrefix(uk ? "Використано Swap" : "Swap used"))
+      XCTAssertFalse(swapAX.contains("CPU"))
       XCTAssertEqual(anchor.frame.width, 235)
       XCTAssertFalse(menu.showsStateColumn)
       for item in menu.items.prefix(4) {
@@ -592,7 +600,7 @@ final class HistoryMenuTests: XCTestCase {
     let view = try XCTUnwrap(menu.items[4].view as? LoadHistoryView)
     controller.update(with: Snapshot(cpu: 0.1, gpu: nil, ram: 0.95, memory: MemorySample(pressure: .normal)))
     XCTAssertFalse(view.isAccessibilityElement())
-    XCTAssertEqual(menu.items[3].accessibilityLabel(), "Swap used: Unavailable, show in menu bar. CPU and GPU usage history: 5 minutes, 5 second peaks.")
+    XCTAssertEqual(menu.items[3].accessibilityLabel(), "Swap used: Unavailable, show in menu bar.")
     XCTAssertEqual(menu.items.prefix(3).map(\.title), ["CPU", "GPU", "RAM"])
     XCTAssertEqual(controller.cpuReading.value, "10%")
     XCTAssertEqual(controller.gpuReading.value, "Unavailable")
