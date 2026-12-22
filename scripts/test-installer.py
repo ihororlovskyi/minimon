@@ -181,6 +181,41 @@ esac""")
         self.invoke("uninstall", error="Not a Minimon")
         self.assertTrue(self.app.exists())
 
+    def test_truncated_pipe(self):
+        self.script = self.script.rsplit(' "$@"', 1)[0]
+        self.invoke("--help", error="")
+        self.assertFalse(self.app.exists())
+
+    def test_same_version_replacement(self):
+        self.invoke()
+        self.fixture("0.0.9")
+        curl = self.root / "curl"
+        curl.write_text(curl.read_text().replace("cp release.zip", """
+            mv 'Test Applications/minimon.app' old.app
+            ditto old.app 'Test Applications/minimon.app'
+            cp release.zip"""))
+        self.invoke("update", error="Installation changed")
+        self.assertEqual((self.app / "Contents/Info.plist").read_bytes(),
+                         (self.root / "old.app/Contents/Info.plist").read_bytes())
+
+    def test_relative_brew_ignored(self):
+        self.tool("brew", "touch wrong-brew; exit 1")
+        tools = self.root / "bin"
+        tools.mkdir()
+        brew = tools / "brew"
+        brew.write_text('#!/bin/sh\necho "$PWD/custom-room"\n')
+        brew.chmod(0o755)
+        (self.root / "custom-room/sysbar").mkdir(parents=True)
+        self.env["PATH"] = f".:{tools}:" + self.env["PATH"]
+        self.invoke(error="Homebrew manages sysbar")
+        self.assertFalse((self.root / "wrong-brew").exists())
+
+    def test_unsupported_host(self):
+        self.tool("sysctl", "echo 0")
+        self.script = self.script.replace("'/usr/sbin/sysctl'", repr(str(self.root / "sysctl")))
+        self.invoke(error="Requires macOS")
+        self.assertFalse(self.app.exists())
+
     def test_running_app(self):
         self.invoke()
         self.tool("ps", 'echo "' + str(self.app / "Contents/MacOS/minimon") + '"')

@@ -37,8 +37,11 @@ end
 def guard_homebrew
   rooms = %w[/opt/homebrew/Caskroom /usr/local/Caskroom]
   rooms << File.join(ENV['HOMEBREW_PREFIX'], 'Caskroom') if ENV['HOMEBREW_PREFIX']
-  if ENV.fetch('PATH', '').split(':').any? { |dir| dir.start_with?('/') && File.executable?(File.join(dir, 'brew')) }
-    room = run('brew', '--caskroom').strip
+  ENV.fetch('PATH', '').split(':').uniq.each do |dir|
+    next unless dir.start_with?('/')
+    brew = File.join(dir, 'brew')
+    next unless File.file?(brew) && File.executable?(brew)
+    room = run(brew, '--caskroom').strip
     abort 'Cannot locate Homebrew Caskroom' unless room.start_with?('/')
     rooms << room
   end
@@ -123,13 +126,19 @@ def commit(source, dest, swap: false)
   raise SystemCallError.new('Cannot move Minimon', Fiddle.last_error)
 end
 
-def check_destination(current)
+def installation
+  version = bundle_version(APP)
+  return unless version
+  stat = File.lstat(APP)
+  [version, stat.dev, stat.ino]
+end
+
+def check_destination(original)
   guard_homebrew
-  abort 'Installation changed during download' unless bundle_version(APP) == current
-  return unless current
   executable = File.join(APP, 'Contents/MacOS/minimon')
   running = run('/bin/ps', '-ax', '-o', 'comm=').lines.any? { |line| line.strip.casecmp?(executable) }
   abort 'Quit Minimon and retry.' if running
+  abort 'Installation changed during download' unless installation == original
 end
 
 def main
@@ -143,14 +152,20 @@ def main
                      (!requested || VERSION.match?(requested))
   abort 'Run as your normal macOS user without sudo.' if Process.uid.zero?
   guard_homebrew
-  current = bundle_version(APP)
+  unless command == 'uninstall'
+    major = run('/usr/bin/sw_vers', '-productVersion').to_i
+    arm = run('/usr/sbin/sysctl', '-n', 'hw.optional.arm64').strip
+    abort 'Requires macOS 14 or later on Apple Silicon.' unless major >= 14 && arm == '1'
+  end
+  original = installation
+  current = original&.first
   if command == 'uninstall' && !current
     puts 'Minimon is not installed.'
     return
   end
   Dir.mktmpdir('.minimon-', ROOT) do |tmp|
     if command == 'uninstall'
-      check_destination(current)
+      check_destination(original)
       commit(APP, File.join(tmp, 'previous.app'))
       puts 'Removed Minimon. Settings were preserved.'
       return
@@ -165,7 +180,7 @@ def main
     abort 'ZIP SHA-256 mismatch' unless Digest::SHA256.file(zip).hexdigest == digest
     staged = extract(zip, tmp)
     abort 'Bundle version mismatch' unless bundle_version(staged) == version
-    check_destination(current)
+    check_destination(original)
     commit(staged, APP, swap: !current.nil?)
     puts "Installed Minimon #{version}. Open #{APP}."
   end
@@ -178,4 +193,4 @@ rescue StandardError => error
 end
 RUBY
 }
-minimon_install "$@"
+{ minimon_install "$@"; }
