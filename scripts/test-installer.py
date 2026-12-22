@@ -198,6 +198,32 @@ esac""")
         self.assertEqual((self.app / "Contents/Info.plist").read_bytes(),
                          (self.root / "old.app/Contents/Info.plist").read_bytes())
 
+    def test_replacement_after_the_last_check_is_put_back(self):
+        self.invoke()
+        self.fixture("0.0.9")
+        original = self.script
+        other = self.root / "other.app"
+        for command, line in (("update", "    commit(staged, APP, swap"), ("uninstall", "      commit(APP, previous)")):
+            other.mkdir()
+            (other / "marker").write_text("other")
+            self.assertEqual(original.count(line), 1)
+            self.script = original.replace(line, f"File.rename(APP, {str(self.root / command)!r}); "
+                                                 f"File.rename({str(other)!r}, APP)\n{line}")
+            self.invoke(command, error="Installation changed")
+            self.assertEqual((self.app / "marker").read_text(), "other")
+            shutil.rmtree(self.app)
+            (self.root / command).rename(self.app)
+        self.script = original
+        self.assertIn("0.0.9", self.invoke("update"))
+
+    def test_failed_cleanup_is_reported(self):
+        self.script = self.script.replace("  FileUtils.remove_entry(dir)", "  raise Errno::EACCES, dir")
+        result = subprocess.run(["/bin/sh", "-s"], input=self.script, cwd=self.root, env=self.env,
+                                text=True, capture_output=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("Installed Minimon 0.0.8", result.stdout)
+        self.assertIn("Delete it by hand", result.stderr)
+
     def test_relative_brew_ignored(self):
         self.tool("brew", "touch wrong-brew; exit 1")
         tools = self.root / "bin"

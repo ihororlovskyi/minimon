@@ -126,6 +126,27 @@ def commit(source, dest, swap: false)
   raise SystemCallError.new('Cannot move Minimon', Fiddle.last_error)
 end
 
+# The last check and the move are two steps, so look at what was really moved out.
+# Put another bundle back; if its place is taken again, keep it under its own name.
+def verify_displaced(moved, original, swap: false)
+  stat = File.lstat(moved)
+  return if [stat.dev, stat.ino] == original.last(2)
+  begin
+    commit(moved, APP, swap: swap)
+  rescue SystemCallError
+    kept = File.join(ROOT, "minimon-recovered-#{Process.pid}.app")
+    commit(moved, kept)
+    abort "Installation changed. The app found there was kept as #{kept}."
+  end
+  abort 'Installation changed. Nothing was removed.'
+end
+
+def clean_up(dir)
+  FileUtils.remove_entry(dir)
+rescue SystemCallError => error
+  warn "Could not remove the temporary folder #{dir} (#{error.message}). Delete it by hand."
+end
+
 def installation
   version = bundle_version(APP)
   return unless version
@@ -163,10 +184,13 @@ def main
     puts 'Minimon is not installed.'
     return
   end
-  Dir.mktmpdir('.minimon-', ROOT) do |tmp|
+  tmp = Dir.mktmpdir('.minimon-', ROOT)
+  begin
     if command == 'uninstall'
       check_destination(original)
-      commit(APP, File.join(tmp, 'previous.app'))
+      previous = File.join(tmp, 'previous.app')
+      commit(APP, previous)
+      verify_displaced(previous, original)
       puts 'Removed Minimon. Settings were preserved.'
       return
     end
@@ -182,7 +206,10 @@ def main
     abort 'Bundle version mismatch' unless bundle_version(staged) == version
     check_destination(original)
     commit(staged, APP, swap: !current.nil?)
+    verify_displaced(staged, original, swap: true) if original
     puts "Installed Minimon #{version}. Open #{APP}."
+  ensure
+    clean_up(tmp)
   end
 end
 
