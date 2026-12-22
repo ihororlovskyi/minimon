@@ -18,6 +18,9 @@ jobs:
           swift --version
           sw_vers
 
+      - name: Test command-line installer in temporary directories
+        run: python3 scripts/test-installer.py -v
+
       - name: Run tests
         run: |
           xcodebuild test \

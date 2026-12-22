@@ -1,0 +1,212 @@
+#!/usr/bin/env python3
+"""Run the curl | sh entry point on macOS with disposable signed app fixtures."""
+import hashlib
+import json
+import plistlib
+from pathlib import Path
+import shutil
+import stat
+import subprocess
+import tempfile
+import unittest
+import zipfile
+
+SOURCE = (Path(__file__).resolve().parents[1] / "install.sh").read_text()
+BUNDLE = "com.ihororlovskyi.minimon"
+
+
+class Installer(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.build = tempfile.TemporaryDirectory()
+        cls.binary = Path(cls.build.name) / "fixture"
+        subprocess.run(["clang", "-x", "c", "-", "-o", cls.binary],
+                       input=b"int main(void) {return 0;}", check=True)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.build.cleanup()
+
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name).resolve()
+        self.apps = self.root / "Test Applications"
+        self.apps.mkdir()
+        self.app = self.apps / "minimon.app"
+        self.room = self.root / "Caskroom"
+        self.env = dict(PATH="/usr/bin:/bin:/usr/sbin:/sbin", HOME=str(self.root),
+                        TMPDIR=str(self.root), HOMEBREW_PREFIX=str(self.root))
+        self.script = SOURCE
+        # Change only the sandbox paths and transport. No test flags in production.
+        for old, new in [
+            ("ROOT = '/Applications'", "ROOT = " + repr(str(self.apps))),
+            ("%w[/opt/homebrew/Caskroom /usr/local/Caskroom]", "[]"),
+            ("'/usr/bin/curl'", repr(str(self.root / "curl"))),
+        ]:
+            self.assertEqual(self.script.count(old), 1)
+            self.script = self.script.replace(old, new)
+        self.assertNotIn("/Applications", self.script)
+        self.tool("curl", """for arg do previous=$last; last=$arg; done
+case "$last" in
+  https://api.github.com/repos/ihororlovskyi/minimon/releases/*) cp release.json "$previous";;
+  https://github.com/ihororlovskyi/minimon/releases/download/*) cp release.zip "$previous";;
+  *) exit 2;;
+esac""")
+        self.zip = self.root / "release.zip"
+        self.metadata = self.root / "release.json"
+        self.pref = self.root / "Library/Preferences" / (BUNDLE + ".plist")
+        self.pref.parent.mkdir(parents=True)
+        self.pref.write_text("preserve")
+        self.fixture("0.0.8")
+
+    def tool(self, name, body):
+        path = self.root / name
+        path.write_text("#!/bin/sh\n" + body + "\n")
+        path.chmod(0o755)
+
+    def fixture(self, version, identifier=BUNDLE):
+        app = self.root / "minimon.app"
+        if app.exists():
+            shutil.rmtree(app)
+        contents = app / "Contents"
+        (contents / "MacOS").mkdir(parents=True)
+        (contents / "Resources").mkdir()
+        (contents / "Resources/AppIcon.icns").write_bytes(b"icon")
+        (contents / "PkgInfo").write_bytes(b"APPL????")
+        (contents / "Info.plist").write_bytes(plistlib.dumps(dict(
+            CFBundleIdentifier=identifier, CFBundleExecutable="minimon",
+            CFBundleShortVersionString=version, CFBundlePackageType="APPL")))
+        binary = contents / "MacOS/minimon"
+        shutil.copy(self.binary, binary)
+        subprocess.run(["codesign", "-f", "-s", "-", app], check=True, capture_output=True)
+        with zipfile.ZipFile(self.zip, "w") as archive:
+            for entry in [app, *app.rglob("*")]:
+                archive.write(entry, entry.relative_to(self.root))
+        self.publish(version)
+
+    def publish(self, version):
+        name = f"minimon-{version}.zip"
+        url = f"https://github.com/ihororlovskyi/minimon/releases/download/v{version}/{name}"
+        digest = "sha256:" + hashlib.sha256(self.zip.read_bytes()).hexdigest()
+        self.metadata.write_text(json.dumps(dict(tag_name="v" + version, draft=False,
+            prerelease=False, assets=[dict(name=name, browser_download_url=url, digest=digest)])))
+
+    def invoke(self, *args, error=None):
+        result = subprocess.run(["/bin/sh", "-s", "--", *args], input=self.script,
+            cwd=self.root, env=self.env, text=True, capture_output=True)
+        self.assertEqual(result.returncode == 0, error is None, result.stderr + result.stdout)
+        if error:
+            self.assertIn(error, result.stderr)
+        self.assertEqual(self.pref.read_text(), "preserve")
+        self.assertFalse(list(self.apps.glob(".minimon-*")))
+        return result.stdout
+
+    def test_lifecycle(self):
+        self.invoke("install", "v0.0.8")
+        self.fixture("0.0.10")
+        self.assertIn("0.0.10", self.invoke("update"))
+        inode = self.app.stat().st_ino
+        self.assertIn("up to date", self.invoke("update"))
+        self.fixture("0.0.9")
+        self.assertIn("up to date", self.invoke("update"))
+        self.assertEqual(inode, self.app.stat().st_ino)
+        self.invoke("install", "0.0.9")
+        self.invoke("uninstall")
+        self.assertFalse(self.app.exists())
+        self.invoke("uninstall")
+        self.invoke("update")
+        self.assertTrue(self.app.is_dir())
+
+    def test_arguments(self):
+        self.assertIn("Usage", self.invoke("--help"))
+        for args in [["install", "../1"], ["install", "v"], ["update", "1"], ["uninstall", "x"], ["bad"]]:
+            self.invoke(*args, error="Usage")
+        self.assertFalse(self.app.exists())
+
+    def test_brew_and_old_names(self):
+        self.invoke()
+        for name in ("minimon", "chipbar", "sysbar"):
+            path = self.room / name
+            path.mkdir(parents=True)
+            for cmd in ("uninstall", "install", "update"):
+                self.invoke(cmd, error="Homebrew manages")
+            path.rmdir()
+        self.assertTrue(self.app.is_dir())
+
+    def test_bad_release_preserves_app(self):
+        self.invoke()
+        inode = self.app.stat().st_ino
+        self.fixture("0.0.9")
+        data = json.loads(self.metadata.read_text())
+        for field, value, reason in [("digest", None, "SHA-256"), ("digest", "sha256:" + "a"*64, "mismatch"),
+                                     ("browser_download_url", "https://example.org/", "SHA-256")]:
+            copy = json.loads(json.dumps(data))
+            copy["assets"][0][field] = value
+            self.metadata.write_text(json.dumps(copy))
+            self.invoke("update", error=reason)
+        self.publish("0.0.10")
+        self.invoke("update", error="Bundle version mismatch")
+        self.invoke("install", "0.0.9", error="Unexpected release")
+        self.fixture("0.0.9", "org.example.other")
+        self.invoke("update", error="Not a Minimon")
+        self.fixture("0.0.9")
+        self.zip.write_bytes(self.zip.read_bytes().replace(b"icon", b"oops", 1))
+        self.publish("0.0.9")
+        self.invoke("update", error="Cannot extract")
+        self.assertEqual(inode, self.app.stat().st_ino)
+
+    def test_archive_escape(self):
+        with zipfile.ZipFile(self.zip, "a") as archive:
+            archive.writestr("../escaped", "no")
+        self.publish("0.0.8")
+        self.invoke(error="Unexpected ZIP contents")
+        self.assertFalse((self.apps / "escaped").exists())
+        self.fixture("0.0.8")
+        with zipfile.ZipFile(self.zip, "a") as archive:
+            info = archive.getinfo("minimon.app/Contents/PkgInfo")
+            info.external_attr = (stat.S_IFLNK | 0o777) << 16
+            archive.comment = b"link"
+        self.publish("0.0.8")
+        self.invoke(error="Unexpected ZIP file type")
+        self.assertFalse(self.app.exists())
+
+    def test_wrong_target(self):
+        self.app.symlink_to(self.root / "minimon.app")
+        self.invoke("uninstall", error="symlink")
+        self.assertTrue(self.app.is_symlink())
+        self.app.unlink()
+        self.fixture("0.0.8", "org.example.other")
+        (self.root / "minimon.app").rename(self.app)
+        self.invoke("uninstall", error="Not a Minimon")
+        self.assertTrue(self.app.exists())
+
+    def test_running_app(self):
+        self.invoke()
+        self.tool("ps", 'echo "' + str(self.app / "Contents/MacOS/minimon") + '"')
+        self.script = self.script.replace("'/bin/ps'", repr(str(self.root / "ps")))
+        self.invoke("uninstall", error="Quit Minimon")
+        self.assertTrue(self.app.exists())
+
+    def test_invalid_signature(self):
+        icon = self.root / "minimon.app/Contents/Resources/AppIcon.icns"
+        icon.write_bytes(b"changed after signing")
+        with zipfile.ZipFile(self.zip, "w") as archive:
+            app = self.root / "minimon.app"
+            for entry in [app, *app.rglob("*")]:
+                archive.write(entry, entry.relative_to(self.root))
+        self.publish("0.0.8")
+        self.invoke(error="codesign failed")
+        self.assertFalse(self.app.exists())
+
+    def test_commit_failure(self):
+        self.invoke()
+        inode = self.app.stat().st_ino
+        self.fixture("0.0.9")
+        self.script = self.script.replace("swap ? 0x02 : 0x04", "0x04")
+        self.invoke("update", error="Cannot move Minimon")
+        self.assertEqual(inode, self.app.stat().st_ino)
+
+
+if __name__ == "__main__":
+    unittest.main()
