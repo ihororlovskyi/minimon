@@ -14,7 +14,7 @@ require 'tmpdir'
 
 USAGE = <<~HELP
   Usage: sh install.sh [install [VERSION] | update | uninstall | --help]
-    install           Install the latest stable Minimon (default).
+    install           Install latest if missing or newer (default).
     install v0.0.8    Install that exact version (also accepts 0.0.8).
     update            Install latest if missing or newer.
     uninstall         Remove only minimon.app. Keep settings and permissions.
@@ -127,18 +127,19 @@ def commit(source, dest, swap: false)
 end
 
 # The last check and the move are two steps, so look at what was really moved out.
-# Put another bundle back; if its place is taken again, keep it under its own name.
-def verify_displaced(moved, original, swap: false)
+# Never delete another bundle: keep it under its own name, or in the temporary folder.
+def verify_displaced(moved, original)
   stat = File.lstat(moved)
   return if [stat.dev, stat.ino] == original.last(2)
+  $keep = moved
+  kept = File.join(ROOT, "minimon-recovered-#{Process.pid}.app")
   begin
-    commit(moved, APP, swap: swap)
-  rescue SystemCallError
-    kept = File.join(ROOT, "minimon-recovered-#{Process.pid}.app")
     commit(moved, kept)
-    abort "Installation changed. The app found there was kept as #{kept}."
+    $keep = nil
+  rescue SystemCallError
+    kept = moved
   end
-  abort 'Installation changed. Nothing was removed.'
+  abort "Installation changed. The app found there is kept as #{kept}."
 end
 
 def clean_up(dir)
@@ -206,10 +207,10 @@ def main
     abort 'Bundle version mismatch' unless bundle_version(staged) == version
     check_destination(original)
     commit(staged, APP, swap: !current.nil?)
-    verify_displaced(staged, original, swap: true) if original
+    verify_displaced(staged, original) if original
     puts "Installed Minimon #{version}. Open #{APP}."
   ensure
-    clean_up(tmp)
+    clean_up(tmp) unless $keep
   end
 end
 

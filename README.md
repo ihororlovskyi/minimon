@@ -37,7 +37,8 @@ curl -fsSL "$installer" | sh -s -- uninstall
 curl -fsSL "$installer" | sh -s -- --help
 ```
 
-With no arguments the script installs the latest stable release. An exact
+With no arguments the script installs the latest stable release, unless the
+installed version is the same or newer. An exact
 version (with or without the leading v) can also downgrade. Update installs
 the latest stable version if missing or newer. Open Minimon from Applications
 after installation. Uninstall removes only `/Applications/minimon.app` and
