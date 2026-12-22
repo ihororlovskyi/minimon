@@ -4,7 +4,7 @@ import XCTest
 
 final class AboutInfoTests: XCTestCase {
   @MainActor
-  func testNativeAboutSubmenuWiringAndAccessibility() throws {
+  func testNativeAboutPanelWiringAndAccessibility() async throws {
     let suite = UUID().uuidString
     let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
     defer { defaults.removePersistentDomain(forName: suite) }
@@ -14,31 +14,65 @@ final class AboutInfoTests: XCTestCase {
     let version = try XCTUnwrap(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String)
     XCTAssertTrue(about.accessibilityLabel()?.hasPrefix(about.title + " v" + version) == true)
     XCTAssertNil(about.view)
-    XCTAssertTrue(about.hasSubmenu)
+    XCTAssertEqual(controller.versionLabel.stringValue, "v" + version)
+    XCTAssertFalse(controller.versionLabel.isAccessibilityElement())
+    XCTAssertNil(controller.versionLabel.hitTest(.zero))
+    XCTAssertEqual(about.keyEquivalent, "")
+    controller.menu(menu, willHighlight: about)
+    XCTAssertEqual(controller.versionLabel.textColor, .selectedMenuItemTextColor)
+    controller.menu(menu, willHighlight: nil)
+    XCTAssertEqual(controller.versionLabel.textColor, .tertiaryLabelColor)
+    XCTAssertFalse(about.hasSubmenu)
     XCTAssertTrue(about.isEnabled)
-    let submenu = try XCTUnwrap(about.submenu)
-    submenu.update()
-    XCTAssertEqual(submenu.items.first?.title, "Minimon v" + version)
-    XCTAssertTrue(submenu.items.dropLast().allSatisfy { !$0.isEnabled && $0.action == nil })
-    let github = try XCTUnwrap(submenu.items.last)
-    XCTAssertEqual(github.title, "GitHub")
-    XCTAssertTrue(github.isEnabled)
-    XCTAssertTrue(github.target === controller)
-    XCTAssertEqual(github.action, NSSelectorFromString("openRepository"))
-    XCTAssertTrue(controller.responds(to: github.action))
+    XCTAssertTrue(about.target === controller)
+    XCTAssertEqual(about.action, NSSelectorFromString("showAbout"))
+    XCTAssertTrue(controller.responds(to: about.action))
     XCTAssertEqual(StatusBarController.repositoryURL.absoluteString, "https://github.com/ihororlovskyi/minimon")
     XCTAssertEqual(menu.item(withTitle: "Quit Minimon")?.keyEquivalent, "q")
 
-    let info = ["CFBundleShortVersionString": version, AboutInfo.buildDateKey: "2026-07-26"]
-    let stamped = controller.makeAboutItem(info: info, locale: english)
-    XCTAssertEqual(stamped.submenu?.items.map(\.title), ["Minimon v" + version, "Built July 26, 2026", "GitHub"])
-    XCTAssertEqual(stamped.accessibilityLabel(), "About Minimon v" + version + ", Built July 26, 2026")
+    let info = ["CFBundleShortVersionString": version, AboutInfo.buildDateKey: "2026-12-21"]
+    for (locale, date) in [(english, "21 Dec 2026"), (ukrainian, "21 груд. 2026")] {
+      let options = StatusBarController.aboutOptions(info: info, locale: locale)
+      XCTAssertEqual(options[.applicationName] as? String, "Minimon")
+      XCTAssertEqual(options[.applicationVersion] as? String, "v" + version + "\n" + date)
+      XCTAssertEqual(options[.version] as? String, "")
+      let credits = try XCTUnwrap(options[.credits] as? NSAttributedString)
+      let note = locale == ukrainian ? "Використовує системні API macOS" : "Uses macOS system APIs"
+      XCTAssertEqual(credits.string, note + "\nGitHub")
+      var linkRange = NSRange()
+      XCTAssertNil(credits.attribute(.link, at: 0, effectiveRange: &linkRange))
+      XCTAssertEqual(linkRange, NSRange(location: 0, length: note.utf16.count + 1))
+      XCTAssertEqual((credits.attribute(.font, at: credits.length - 1, effectiveRange: nil) as? NSFont)?.pointSize, 11)
+      XCTAssertEqual(credits.attribute(.link, at: credits.length - 1, effectiveRange: nil) as? URL,
+                     StatusBarController.repositoryURL)
+    }
 
-    let localized = controller.makeAboutItem(info: info, locale: ukrainian)
-    let date = try XCTUnwrap(AboutInfo.dateLine(info: info, locale: ukrainian))
-    XCTAssertEqual(localized.title, "Про Minimon")
-    XCTAssertEqual(localized.submenu?.items.map(\.title), ["Minimon v" + version, date, "GitHub"])
-    XCTAssertEqual(localized.accessibilityLabel(), "Про Minimon v" + version + ", " + date)
+    let index = menu.index(of: about)
+    let previous = NSApp.windows.filter(\.isVisible)
+    menu.performActionForItem(at: index)
+    try await Task.sleep(for: .milliseconds(150))
+    let panel = try XCTUnwrap(NSApp.windows.first { $0.isVisible && !previous.contains($0) && $0.canBecomeKey })
+    menu.performActionForItem(at: index)
+    try await Task.sleep(for: .milliseconds(150))
+    XCTAssertTrue(panel.isVisible)
+    func versionField(in view: NSView) -> NSTextField? {
+      if let field = view as? NSTextField, field.stringValue.hasPrefix("v" + version) { return field }
+      return view.subviews.lazy.compactMap { versionField(in: $0) }.first
+    }
+    let content = try XCTUnwrap(panel.contentView)
+    let field = try XCTUnwrap(versionField(in: content))
+    XCTAssertEqual(field.font?.pointSize, 10)
+    XCTAssertGreaterThanOrEqual(field.bounds.height, field.fittingSize.height)
+    XCTAssertEqual(NSApp.windows.filter { $0.isVisible && !previous.contains($0) && $0.canBecomeKey }.count, 1)
+    try XCTUnwrap(panel.standardWindowButton(.closeButton)).performClick(nil)
+    try await Task.sleep(for: .milliseconds(150))
+    XCTAssertFalse(panel.isVisible)
+    menu.performActionForItem(at: index)
+    try await Task.sleep(for: .milliseconds(150))
+    let reopened = try XCTUnwrap(NSApp.windows.first { $0.isVisible && !previous.contains($0) && $0.canBecomeKey })
+    XCTAssertTrue(reopened === panel)
+    try XCTUnwrap(reopened.standardWindowButton(.closeButton)).performClick(nil)
+    try await Task.sleep(for: .milliseconds(150))
   }
 
   func testPreferredLanguageChoosesSupportedMenuLocale() {
@@ -51,10 +85,12 @@ final class AboutInfoTests: XCTestCase {
   func testLocalizedAboutWithoutInventedDatesOrDuplicateVersions() {
     XCTAssertEqual(AboutInfo.title(locale: english), "About Minimon")
     XCTAssertEqual(AboutInfo.title(locale: ukrainian), "Про Minimon")
-    XCTAssertEqual(AboutInfo.lines(info: [:], locale: english), ["Minimon"])
+    XCTAssertEqual(AboutInfo.displayVersion(info: [:]), "")
+    XCTAssertEqual(AboutInfo.versionBlock(info: ["CFBundleShortVersionString": "v0.0.7"], locale: english), "v0.0.7")
+    XCTAssertEqual(AboutInfo.versionBlock(info: [AboutInfo.buildDateKey: "2026-12-21"], locale: english), "21 Dec 2026")
     let info = ["CFBundleShortVersionString": " v0.0.7 ", AboutInfo.buildDateKey: "2026-07-26"]
-    XCTAssertEqual(AboutInfo.lines(info: info, locale: english), ["Minimon v0.0.7", "Built July 26, 2026"])
-    XCTAssertTrue(AboutInfo.lines(info: info, locale: ukrainian).last?.hasPrefix("Зібрано") == true)
+    XCTAssertEqual(AboutInfo.displayVersion(info: info), "v0.0.7")
+    XCTAssertEqual(AboutInfo.dateLine(info: info, locale: ukrainian), "26 лип. 2026")
   }
 
   private let english = Locale(identifier: "en_US")
@@ -62,14 +98,14 @@ final class AboutInfoTests: XCTestCase {
 
   func testBuildStampIsNotAPublicationDate() {
     let info = [AboutInfo.buildDateKey: "2026-07-26"]
-    XCTAssertEqual(AboutInfo.dateLine(info: info, locale: english), "Built July 26, 2026")
-    XCTAssertTrue(AboutInfo.dateLine(info: info, locale: ukrainian)?.hasPrefix("Зібрано 26 липня 2026") == true)
+    XCTAssertEqual(AboutInfo.dateLine(info: info, locale: english), "26 Jul 2026")
+    XCTAssertEqual(AboutInfo.dateLine(info: info, locale: ukrainian), "26 лип. 2026")
   }
 
   func testExplicitDistributionDateTakesPrecedence() {
     let info = [AboutInfo.buildDateKey: "2026-07-26", AboutInfo.distributionDateKey: "2026-08-01"]
-    XCTAssertEqual(AboutInfo.dateLine(info: info, locale: english), "Released August 1, 2026")
-    XCTAssertTrue(AboutInfo.dateLine(info: info, locale: ukrainian)?.hasPrefix("Випущено 1 серпня 2026") == true)
+    XCTAssertEqual(AboutInfo.dateLine(info: info, locale: english), "Released 1 Aug 2026")
+    XCTAssertEqual(AboutInfo.dateLine(info: info, locale: ukrainian), "Випущено 1 серп. 2026")
   }
 
   func testNoFallbackToLegacyStampOrFileTime() {
@@ -82,6 +118,6 @@ final class AboutInfoTests: XCTestCase {
 
   func testInvalidDistributionDateStillAllowsVerifiedBuild() {
     let info = [AboutInfo.buildDateKey: "2024-02-29", AboutInfo.distributionDateKey: "2026-02-29"]
-    XCTAssertEqual(AboutInfo.dateLine(info: info, locale: english), "Built February 29, 2024")
+    XCTAssertEqual(AboutInfo.dateLine(info: info, locale: english), "29 Feb 2024")
   }
 }

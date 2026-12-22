@@ -10,11 +10,13 @@
 		07BCFF075E7B7C568437A488 /* LoadHistoryTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3EEE466BB17716CA603B5818 /* LoadHistoryTests.swift */; };
 		0AB6E2910550B3E61E233A9D /* DockMetricView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB61E1E6EF79A2FF60897EDC /* DockMetricView.swift */; };
 		11A25CCBD3F7C3ABAF6F9B0E /* all-50-75-100.png in Resources */ = {isa = PBXBuildFile; fileRef = FC885EC861FA25B453B025F0 /* all-50-75-100.png */; };
+		130DAE28D42BC156F2BA197D /* UpdateCheckTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7BD722FF614277E18A36E5B3 /* UpdateCheckTests.swift */; };
 		23992CCD656526499DD2F75D /* main.swift in Sources */ = {isa = PBXBuildFile; fileRef = 46E81F0450C41260F640E17C /* main.swift */; };
 		282D68C52FED6BC10AEFF3A2 /* LoadHistoryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 76AD350228801B4DEB6DB42D /* LoadHistoryView.swift */; };
 		28C93C21B3DC26487290B603 /* cpu-gpu-5-25.png in Resources */ = {isa = PBXBuildFile; fileRef = 66DA6DED7DEFA7BE20C15FE4 /* cpu-gpu-5-25.png */; };
 		3AE01EF986D5ED83372FF8F7 /* GPUReaderTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3C96CA1F83904C5678C79319 /* GPUReaderTests.swift */; };
 		3B69C20F0D9908CC3FE9C890 /* GPUReader.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8972E4797031BE2CED7E0013 /* GPUReader.swift */; };
+		41EC433682BE1049C187BBB2 /* UpdateCheck.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4AB890D529348E0287402F8C /* UpdateCheck.swift */; };
 		45332C48A6C3330F9BC6A69A /* StatusBarViewSnapshotTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E301A38FF27D2DBD47BCB26B /* StatusBarViewSnapshotTests.swift */; };
 		46DB0742CB39A3F23C531E9B /* MetricsSamplerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 31D8340DD5AA5F068FD753BB /* MetricsSamplerTests.swift */; };
 		57D63B449B0CBE2AC92783AF /* LoginItemTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F5AEA2B87CB1753EAA94C670 /* LoginItemTests.swift */; };
@@ -30,6 +32,7 @@
 		95ADD653FEDFFA95BC0E037B /* Preferences.swift in Sources */ = {isa = PBXBuildFile; fileRef = 18B193DAAA28C240CE5DC391 /* Preferences.swift */; };
 		9B28C8DCC2906F3E9DAB6E88 /* CPUReader.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5C3B67EDA7ECB7CD31F0078F /* CPUReader.swift */; };
 		A2E7872C9355A7266F1E3EBC /* AppIcon.icns in Resources */ = {isa = PBXBuildFile; fileRef = EF646DF43E2F607958850D7B /* AppIcon.icns */; };
+		B0C0CF1F21B61E158F34AF4F /* HistoryChart.swift in Sources */ = {isa = PBXBuildFile; fileRef = C7D33BF2647DED0C5C7B8684 /* HistoryChart.swift */; };
 		B3EC729513BDBC5545D4272C /* AboutInfoTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 930840524E870280382063F8 /* AboutInfoTests.swift */; };
 		B47B266A6D79EAEE90DCB579 /* RAMReader.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7AE75C0534A41243CC436412 /* RAMReader.swift */; };
 		B7406A2BF6C8B354298F85B5 /* StatusBarView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 98F26494670C6EB25B03DEA9 /* StatusBarView.swift */; };
@@ -63,10 +66,12 @@
 		3C96CA1F83904C5678C79319 /* GPUReaderTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GPUReaderTests.swift; sourceTree = "<group>"; };
 		3EEE466BB17716CA603B5818 /* LoadHistoryTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LoadHistoryTests.swift; sourceTree = "<group>"; };
 		46E81F0450C41260F640E17C /* main.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = main.swift; sourceTree = "<group>"; };
+		4AB890D529348E0287402F8C /* UpdateCheck.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UpdateCheck.swift; sourceTree = "<group>"; };
 		5C3B67EDA7ECB7CD31F0078F /* CPUReader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CPUReader.swift; sourceTree = "<group>"; };
 		66DA6DED7DEFA7BE20C15FE4 /* cpu-gpu-5-25.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = "cpu-gpu-5-25.png"; sourceTree = "<group>"; };
 		76AD350228801B4DEB6DB42D /* LoadHistoryView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LoadHistoryView.swift; sourceTree = "<group>"; };
 		7AE75C0534A41243CC436412 /* RAMReader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RAMReader.swift; sourceTree = "<group>"; };
+		7BD722FF614277E18A36E5B3 /* UpdateCheckTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UpdateCheckTests.swift; sourceTree = "<group>"; };
 		81BE6AAEE70B69B007095342 /* gpu-only-25.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = "gpu-only-25.png"; sourceTree = "<group>"; };
 		874A2A4F8D08EFADFE39E774 /* MetricsSampler.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MetricsSampler.swift; sourceTree = "<group>"; };
 		8972E4797031BE2CED7E0013 /* GPUReader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GPUReader.swift; sourceTree = "<group>"; };
@@ -76,6 +81,7 @@
 		B174823E4A191630424596CB /* PreferencesTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PreferencesTests.swift; sourceTree = "<group>"; };
 		BD583E18929EB700EDD3DF04 /* AboutInfo.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AboutInfo.swift; sourceTree = "<group>"; };
 		C7BFBB60E6C3BA8CC021F680 /* Snapshot.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Snapshot.swift; sourceTree = "<group>"; };
+		C7D33BF2647DED0C5C7B8684 /* HistoryChart.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HistoryChart.swift; sourceTree = "<group>"; };
 		C83205B0BDB869EE57087423 /* LoginItem.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LoginItem.swift; sourceTree = "<group>"; };
 		D9A50D6A48940FC35054883D /* LoadHistory.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LoadHistory.swift; sourceTree = "<group>"; };
 		DC0AAFA025D13963F8F42444 /* CPUReaderTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CPUReaderTests.swift; sourceTree = "<group>"; };
@@ -132,6 +138,7 @@
 				E594B703C76200BE04D7F8D5 /* SnapshotHelpers.swift */,
 				141D62B295776160EC90A63F /* SnapshotTests.swift */,
 				E301A38FF27D2DBD47BCB26B /* StatusBarViewSnapshotTests.swift */,
+				7BD722FF614277E18A36E5B3 /* UpdateCheckTests.swift */,
 				C50084C3FCF89B4AC0C33649 /* __Snapshots__ */,
 			);
 			name = minimonTests;
@@ -143,9 +150,11 @@
 			children = (
 				BD583E18929EB700EDD3DF04 /* AboutInfo.swift */,
 				AB61E1E6EF79A2FF60897EDC /* DockMetricView.swift */,
+				C7D33BF2647DED0C5C7B8684 /* HistoryChart.swift */,
 				76AD350228801B4DEB6DB42D /* LoadHistoryView.swift */,
 				24192A481C523F46FBF295FE /* StatusBarController.swift */,
 				98F26494670C6EB25B03DEA9 /* StatusBarView.swift */,
+				4AB890D529348E0287402F8C /* UpdateCheck.swift */,
 			);
 			path = UI;
 			sourceTree = "<group>";
@@ -323,6 +332,7 @@
 				957DE10CF071496AD5D71B87 /* SnapshotHelpers.swift in Sources */,
 				7B3BFF52B722D7DB1B755EDF /* SnapshotTests.swift in Sources */,
 				45332C48A6C3330F9BC6A69A /* StatusBarViewSnapshotTests.swift in Sources */,
+				130DAE28D42BC156F2BA197D /* UpdateCheckTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -334,6 +344,7 @@
 				9B28C8DCC2906F3E9DAB6E88 /* CPUReader.swift in Sources */,
 				0AB6E2910550B3E61E233A9D /* DockMetricView.swift in Sources */,
 				3B69C20F0D9908CC3FE9C890 /* GPUReader.swift in Sources */,
+				B0C0CF1F21B61E158F34AF4F /* HistoryChart.swift in Sources */,
 				D93C11EC383B916F9E339CE6 /* LoadHistory.swift in Sources */,
 				282D68C52FED6BC10AEFF3A2 /* LoadHistoryView.swift in Sources */,
 				D5AD5A1343AF4D7CC83E24A2 /* LoginItem.swift in Sources */,
@@ -343,6 +354,7 @@
 				F9BF53D79D27F07B736ACA96 /* Snapshot.swift in Sources */,
 				87C690F44F713DBE9F8ADCC9 /* StatusBarController.swift in Sources */,
 				B7406A2BF6C8B354298F85B5 /* StatusBarView.swift in Sources */,
+				41EC433682BE1049C187BBB2 /* UpdateCheck.swift in Sources */,
 				23992CCD656526499DD2F75D /* main.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -375,7 +387,7 @@
 				INFOPLIST_FILE = Sources/minimon/App/Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/../Frameworks";
 				MACOSX_DEPLOYMENT_TARGET = 14.0;
-				MARKETING_VERSION = 0.0.7;
+				MARKETING_VERSION = 0.0.8;
 				ONLY_ACTIVE_ARCH = NO;
 				PRODUCT_BUNDLE_IDENTIFIER = com.ihororlovskyi.minimon;
 				SDKROOT = macosx;
@@ -569,7 +581,7 @@
 				INFOPLIST_FILE = Sources/minimon/App/Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/../Frameworks";
 				MACOSX_DEPLOYMENT_TARGET = 14.0;
-				MARKETING_VERSION = 0.0.7;
+				MARKETING_VERSION = 0.0.8;
 				ONLY_ACTIVE_ARCH = YES;
 				PRODUCT_BUNDLE_IDENTIFIER = com.ihororlovskyi.minimon;
 				SDKROOT = macosx;

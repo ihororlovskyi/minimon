@@ -25,6 +25,39 @@ final class StatusBarViewSnapshotTests: XCTestCase {
     XCTAssertFalse(SnapshotHelpers.samePixels(original, smaller))
   }
 
+  func testSwapAtBothScalesAndDifferentMagnitudes() throws {
+    XCTAssertEqual(StatusBarView.compactSwap(nil), "—")
+    XCTAssertEqual(StatusBarView.compactSwap(0), "0GB")
+    XCTAssertEqual(StatusBarView.compactSwap(13_142_599_926), "12GB")
+    XCTAssertEqual(StatusBarView.compactSwap(25 << 29), "13GB")
+    XCTAssertEqual(StatusBarView.compactSwap(1234 << 30), "1234GB")
+    for scale: CGFloat in [1, 2] {
+      var outputs = Set<Data>()
+      for bytes: UInt64? in [nil, 0, 13_142_599_926, 998_234_567_890] {
+        let snapshot = Snapshot(cpu: 0.24, gpu: 0.71, ram: 0.78, memory: MemorySample(swapBytes: bytes))
+        let visibility = MetricVisibility(cpu: true, gpu: true, ram: true, swap: true)
+        let bitmap = SnapshotHelpers.render(visibility: visibility, snapshot: snapshot, scale: scale)
+        let view = StatusBarView(frame: .zero)
+        view.update(visibility: visibility)
+        view.update(with: snapshot)
+        XCTAssertEqual(view.swapValue == "—", bytes == nil)
+        XCTAssertFalse(view.swapValue.contains("%"))
+        let font = NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .medium)
+        let width = (view.swapValue as NSString).size(withAttributes: [.font: font]).width
+        XCTAssertGreaterThanOrEqual(CGFloat(bitmap.pixelsWide) / scale - 110, width + 8)
+        let base = SnapshotHelpers.render(visibility: .allOn, snapshot: snapshot, scale: scale)
+        for y in 0..<bitmap.pixelsHigh {
+          XCTAssertEqual(bitmap.colorAt(x: bitmap.pixelsWide - 1, y: y)?.alphaComponent, 0)
+          for x in 0..<base.pixelsWide {
+            XCTAssertEqual(bitmap.colorAt(x: x, y: y), base.colorAt(x: x, y: y))
+          }
+        }
+        outputs.insert(try XCTUnwrap(bitmap.representation(using: .png, properties: [:])))
+      }
+      XCTAssertEqual(outputs.count, 4)
+    }
+  }
+
   func test_cpuOnlyAt50() throws {
     try SnapshotHelpers.assertSnapshot(
       visibility: MetricVisibility(cpu: true, gpu: false, ram: false),
