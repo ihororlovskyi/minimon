@@ -201,7 +201,7 @@ esac""")
     def test_replacement_after_the_last_check_is_kept(self):
         original = self.script
         other = self.root / "other.app"
-        for command, line in (("update", "    commit(staged, APP, swap"), ("uninstall", "      commit(APP, previous)")):
+        for command, line in (("update", "    original ? displace(staged"), ("uninstall", "      displace(APP, previous")):
             self.script = original
             self.fixture("0.0.8")
             self.invoke()
@@ -221,14 +221,33 @@ esac""")
 
     def test_unknown_bundle_stays_when_it_cannot_be_renamed(self):
         self.invoke()
-        line = "      commit(APP, previous)"
-        self.script = self.script.replace(line, line + "\n      original = [nil, 0, 0]").replace(
+        line = "      displace(APP, previous"
+        self.script = self.script.replace(line, "      original = [nil, 0, 0]\n" + line).replace(
             "    commit(moved, kept)", "    raise Errno::EEXIST")
         result = subprocess.run(["/bin/sh", "-s", "--", "uninstall"], input=self.script, cwd=self.root,
                                 env=self.env, text=True, capture_output=True)
         self.assertEqual(result.returncode, 1)
         kept, = self.apps.glob(".minimon-*/previous.app")
         self.assertIn(str(kept), result.stderr)
+
+    def test_interrupted_right_after_the_move(self):
+        original = self.script
+        line = "  stat = File.lstat(moved)"
+        self.assertEqual(original.count(line), 1)
+        for command, name in (("update", "minimon.app"), ("uninstall", "previous.app")):
+            self.script = original
+            self.fixture("0.0.8")
+            self.invoke()
+            self.fixture("0.0.9")
+            self.script = original.replace(line, "  raise Interrupt\n" + line)
+            result = subprocess.run(["/bin/sh", "-s", "--", command], input=self.script, cwd=self.root,
+                                    env=self.env, text=True, capture_output=True)
+            self.assertNotEqual(result.returncode, 0)
+            kept, = self.apps.glob(".minimon-*/" + name)
+            self.assertIn("0.0.8", (kept / "Contents/Info.plist").read_text())
+            shutil.rmtree(kept.parent)
+            if self.app.exists():
+                shutil.rmtree(self.app)
 
     def test_failed_cleanup_is_reported(self):
         self.script = self.script.replace("  FileUtils.remove_entry(dir)", "  raise Errno::EACCES, dir")
