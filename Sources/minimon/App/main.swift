@@ -18,6 +18,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       gpu: GPUReader(),
       ram: RAMReader(),
       initialInterval: preferences.refreshIntervalSeconds,
+      memory: { MemorySample.read() },
       processReader: LibprocProcessReader()
     )
     let chartVariant = ChartPrototypeVariant.fromLaunchArguments()

@@ -87,9 +87,9 @@ struct MetricHistorySet: Equatable, Sendable {
   var capacity: Int { cpu.capacity }
 
   mutating func record(_ snapshot: Snapshot) {
-    cpu.add(Float(snapshot.cpu))
-    gpu.add(Float(snapshot.gpu))
-    ram.add(Float(snapshot.ram))
+    cpu.add(snapshot.cpu.map { Float($0) })
+    gpu.add(snapshot.gpu.map { Float($0) })
+    ram.add(snapshot.ram.map { Float($0) })
   }
 
   func resized(to capacity: Int) -> MetricHistorySet {

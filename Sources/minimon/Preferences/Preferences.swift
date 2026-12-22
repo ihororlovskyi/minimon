@@ -5,12 +5,13 @@ struct MetricVisibility: Equatable, Sendable {
   var cpu: Bool
   var gpu: Bool
   var ram: Bool
+  var swap = false
 
   static let allOn = MetricVisibility(cpu: true, gpu: true, ram: true)
   static let defaults = MetricVisibility(cpu: true, gpu: true, ram: false)
 
   var visibleCount: Int {
-    (cpu ? 1 : 0) + (gpu ? 1 : 0) + (ram ? 1 : 0)
+    (cpu ? 1 : 0) + (gpu ? 1 : 0) + (ram ? 1 : 0) + (swap ? 1 : 0)
   }
 }
 
@@ -21,6 +22,7 @@ final class Preferences {
 
   static let showCPUKey = "minimon.show.cpu"
   static let showGPUKey = "minimon.show.gpu"
+  static let showSwapKey = "minimon.show.swap"
   static let showRAMKey = "minimon.show.ram"
 
   /// Settings domain of releases shipped under the previous name (bundle id
@@ -48,7 +50,8 @@ final class Preferences {
     let initialVisibility = MetricVisibility(
       cpu: Self.loadFlag(defaults: defaults, key: Self.showCPUKey, default: MetricVisibility.defaults.cpu),
       gpu: Self.loadFlag(defaults: defaults, key: Self.showGPUKey, default: MetricVisibility.defaults.gpu),
-      ram: Self.loadFlag(defaults: defaults, key: Self.showRAMKey, default: MetricVisibility.defaults.ram)
+      ram: Self.loadFlag(defaults: defaults, key: Self.showRAMKey, default: MetricVisibility.defaults.ram),
+      swap: defaults.bool(forKey: Self.showSwapKey)
     )
     self.visibilitySubject = CurrentValueSubject(
       initialVisibility.visibleCount == 0 ? .defaults : initialVisibility
@@ -76,23 +79,37 @@ final class Preferences {
     visibilitySubject.eraseToAnyPublisher()
   }
 
+  enum MenuMetric { case cpu, gpu, ram, swap }
+
   @discardableResult
-  func setMetricVisible(_ metric: Metric, _ visible: Bool) -> Bool {
+  func setMetricVisible(_ metric: MenuMetric, _ visible: Bool) -> Bool {
     var next = visibilitySubject.value
     switch metric {
     case .cpu: next.cpu = visible
     case .gpu: next.gpu = visible
     case .ram: next.ram = visible
+    case .swap: next.swap = visible
     }
     if next.visibleCount == 0 { return false }
     defaults.set(next.cpu, forKey: Self.showCPUKey)
     defaults.set(next.gpu, forKey: Self.showGPUKey)
     defaults.set(next.ram, forKey: Self.showRAMKey)
+    defaults.set(next.swap, forKey: Self.showSwapKey)
     visibilitySubject.send(next)
     return true
   }
 
-  enum Metric {
+  var showInDock: Bool {
+    get { defaults.bool(forKey: "minimon.showInDock") }
+    set { defaults.set(newValue, forKey: "minimon.showInDock") }
+  }
+
+  var dockMetric: Metric {
+    get { defaults.string(forKey: "minimon.dockMetric").flatMap(Metric.init(rawValue:)) ?? .cpu }
+    set { defaults.set(newValue.rawValue, forKey: "minimon.dockMetric") }
+  }
+
+  enum Metric: String, CaseIterable {
     case cpu, gpu, ram
   }
 

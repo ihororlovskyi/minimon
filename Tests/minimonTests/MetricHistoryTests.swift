@@ -72,8 +72,8 @@ final class MetricHistoryTests: XCTestCase {
 
   func test_historySetRecordsEachMetric() {
     var set = MetricHistorySet(capacity: 2)
-    set.record(Snapshot(cpu: 0.25, gpu: 0.5, ram: 0.75))
-    set.record(Snapshot(cpu: 1, gpu: 0, ram: 0.5))
+    set.record(Snapshot(cpuUsage: CPUUsage(total: 0.25, system: 0), gpu: 0.5, ram: 0.75))
+    set.record(Snapshot(cpuUsage: CPUUsage(total: 1, system: 0), gpu: 0, ram: 0.5))
     XCTAssertEqual(set.cpu.snapshot(), [0.25, 1])
     XCTAssertEqual(set.gpu.snapshot(), [0.5, 0])
     XCTAssertEqual(set.ram.snapshot(), [0.75, 0.5])

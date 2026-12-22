@@ -9,6 +9,9 @@ permissions:
 
 jobs:
   release:
+    # Publish the user-tested v0.0.6 ZIP separately with --latest=false.
+    # Skip both the automatic publisher and the tap for this tag only.
+    if: github.ref != 'refs/tags/v0.0.6'
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v5
@@ -38,16 +41,36 @@ jobs:
           SHA=$(shasum -a 256 "build/minimon-${{ steps.ver.outputs.version }}.zip" | awk '{print $1}')
           echo "sha=$SHA" >> "$GITHUB_OUTPUT"
 
+      - name: Verify packaged application
+        run: |
+          test "$(git rev-parse HEAD)" = "$(git rev-parse "$GITHUB_REF_NAME^{commit}")"
+          version="${GITHUB_REF_NAME#v}"
+          ditto -x -k "build/minimon-$version.zip" "$RUNNER_TEMP/verify"
+          app="$RUNNER_TEMP/verify/minimon.app"
+          codesign --verify --deep --strict "$app"
+          test "$(plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.plist")" = "$version"
+          diff -qr build/export/minimon.app "$app"
+
       - name: Create GitHub release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
+          if [ "$GITHUB_REF_NAME" = v0.0.8 ]; then
+            sed -n '/^## \[0.0.8\]/,/^## \[0.0.7\]/p' CHANGELOG.md | sed '1d;$d' > "$RUNNER_TEMP/notes.md"
+            test -s "$RUNNER_TEMP/notes.md"
+            printf '\nSHA-256: `%s`\n' "${{ steps.build.outputs.sha }}" >> "$RUNNER_TEMP/notes.md"
+            gh release create "$GITHUB_REF_NAME" build/minimon-0.0.8.zip --verify-tag \
+              --notes-file "$RUNNER_TEMP/notes.md" --title "Minimon $GITHUB_REF_NAME"
+            exit 0
+          fi
           gh release create "${{ github.ref_name }}" \
             "build/minimon-${{ steps.ver.outputs.version }}.zip" \
             --generate-notes \
             --title "minimon ${{ github.ref_name }}"
 
+      # Coordinate v0.0.8 separately with the concurrent tap update.
       - name: Checkout homebrew-tap
+        if: github.ref != 'refs/tags/v0.0.8'
         uses: actions/checkout@v5
         with:
           repository: ihororlovskyi/homebrew-tap
@@ -55,6 +78,7 @@ jobs:
           path: homebrew-tap
 
       - name: Update cask
+        if: github.ref != 'refs/tags/v0.0.8'
         run: |
           CASK="homebrew-tap/Casks/minimon.rb"
           if [ ! -f "$CASK" ]; then
@@ -67,6 +91,7 @@ jobs:
             "$CASK"
 
       - name: Push tap update
+        if: github.ref != 'refs/tags/v0.0.8'
         working-directory: homebrew-tap
         run: |
           if [ -z "$(git status --porcelain)" ]; then

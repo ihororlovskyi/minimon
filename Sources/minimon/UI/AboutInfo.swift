@@ -1,39 +1,76 @@
 import AppKit
 
-// Pure formatting for the About panel. Takes plain values, never reads Bundle or
-// FileManager itself, so every branch is unit-testable.
 enum AboutInfo {
-  static let releaseDateKey = "MinimonReleaseDate"
+  static let buildDateKey = "MinimonBuildDate"
+  // Only set by a distributor with a confirmed publication date. The legacy
+  // MinimonReleaseDate was stamped at build time and is deliberately ignored.
+  static let distributionDateKey = "MinimonDistributionDate"
 
-  static func releaseDate(plistValue: String?, fallback: Date) -> Date {
-    guard let plistValue, !plistValue.isEmpty, let parsed = parser.date(from: plistValue) else {
-      return fallback
+  static func dateLine(info: [String: Any], locale: Locale) -> String? {
+    let ukrainian = locale.language.languageCode?.identifier == "uk"
+    let label: String?
+    let date: Date
+    if let released = parse(info[distributionDateKey]) {
+      label = ukrainian ? "Випущено" : "Released"
+      date = released
+    } else if let built = parse(info[buildDateKey]) {
+      label = nil
+      date = built
+    } else {
+      return nil
     }
-    return parsed
+
+    let formatter = DateFormatter()
+    formatter.locale = locale
+    formatter.calendar = Calendar(identifier: .gregorian)
+    formatter.timeZone = TimeZone(secondsFromGMT: 0)
+    formatter.dateFormat = "d MMM yyyy"
+    return [label, formatter.string(from: date)].compactMap { $0 }.joined(separator: " ")
   }
 
-  static func format(_ date: Date) -> String {
-    formatter.string(from: date)
+  // Match the two supported languages independently of the app's English development region.
+  static func menuLocale(preferences: [String] = Locale.preferredLanguages) -> Locale {
+    let language = Bundle.preferredLocalizations(from: ["en", "uk"], forPreferences: preferences).first
+    return Locale(identifier: language == "uk" ? "uk_UA" : "en_US")
   }
 
-  static func credits(dateText: String, repositoryURL: URL) -> NSAttributedString {
-    let credits = NSMutableAttributedString(
-      string: "Released \(dateText)\n",
-      attributes: [.font: NSFont.systemFont(ofSize: 11)]
-    )
-    credits.append(NSAttributedString(
-      string: "GitHub",
-      attributes: [
-        .font: NSFont.systemFont(ofSize: 11),
-        .link: repositoryURL,
-      ]
-    ))
+  static func title(locale: Locale) -> String {
+    locale.language.languageCode?.identifier == "uk" ? "Про Minimon" : "About Minimon"
+  }
+
+  static func displayVersion(info: [String: Any]) -> String {
+    let version = (info["CFBundleShortVersionString"] as? String ?? "")
+      .trimmingCharacters(in: .whitespacesAndNewlines)
+      .drop(while: { $0 == "v" || $0 == "V" })
+    return version.isEmpty ? "" : "v" + version
+  }
+
+  static func versionBlock(info: [String: Any], locale: Locale) -> String {
+    [displayVersion(info: info), dateLine(info: info, locale: locale)]
+      .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: "\n")
+  }
+
+  static func credits(repositoryURL: URL, locale: Locale) -> NSAttributedString {
+    let note = locale.language.languageCode?.identifier == "uk"
+      ? "Використовує системні API macOS" : "Uses macOS system APIs"
+    let paragraph = NSMutableParagraphStyle()
+    paragraph.alignment = .center
+    paragraph.lineSpacing = 3
+    let credits = NSMutableAttributedString(string: note + "\n", attributes: [
+      .font: NSFont.systemFont(ofSize: 10), .paragraphStyle: paragraph,
+    ])
+    credits.append(NSAttributedString(string: "GitHub", attributes: [
+      .font: NSFont.systemFont(ofSize: 11), .paragraphStyle: paragraph, .link: repositoryURL,
+    ]))
     return credits
   }
 
-  // Date-only values need a pinned calendar and time zone, otherwise the rendered
-  // day shifts for users outside UTC. Strict parsing rejects impossible dates
-  // instead of rolling them over.
+  private static func parse(_ value: Any?) -> Date? {
+    guard let text = value as? String, let date = parser.date(from: text),
+          parser.string(from: date) == text else { return nil }
+    return date
+  }
+
   private static let parser: DateFormatter = {
     let formatter = DateFormatter()
     formatter.locale = Locale(identifier: "en_US_POSIX")
@@ -41,15 +78,6 @@ enum AboutInfo {
     formatter.timeZone = TimeZone(secondsFromGMT: 0)
     formatter.dateFormat = "yyyy-MM-dd"
     formatter.isLenient = false
-    return formatter
-  }()
-
-  private static let formatter: DateFormatter = {
-    let formatter = DateFormatter()
-    formatter.locale = Locale(identifier: "en_US_POSIX")
-    formatter.calendar = Calendar(identifier: .gregorian)
-    formatter.timeZone = TimeZone(secondsFromGMT: 0)
-    formatter.dateFormat = "dd MMM yy"
     return formatter
   }()
 }
