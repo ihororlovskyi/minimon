@@ -6,11 +6,54 @@ Minimon shows CPU, GPU and RAM usage in the menu bar on Apple Silicon Macs runni
 
 ## Install Minimon
 
+### Homebrew (recommended)
+
 ```sh
 brew tap ihororlovskyi/tap
 brew trust --cask ihororlovskyi/tap/minimon
 brew install --cask ihororlovskyi/tap/minimon
 ```
+
+Keep using Homebrew for updates and removal:
+
+```sh
+brew upgrade --cask minimon
+brew uninstall --cask minimon
+```
+
+### Command-line installer (without Homebrew)
+
+Quit Minimon first. Choose one command below. The script uses the system Ruby
+on macOS, needs write access to Applications and runs without sudo. Review
+[install.sh](install.sh) before running it.
+
+```sh
+installer=https://raw.githubusercontent.com/ihororlovskyi/minimon/main/install.sh
+
+curl -fsSL "$installer" | sh -s -- install
+curl -fsSL "$installer" | sh -s -- install 0.0.8
+curl -fsSL "$installer" | sh -s -- update
+curl -fsSL "$installer" | sh -s -- uninstall
+curl -fsSL "$installer" | sh -s -- --help
+```
+
+If the download fails, the pipe runs nothing but still exits with 0. In your own
+scripts, save the file first: `curl -fsSLo install.sh "$installer" && sh install.sh`.
+
+With no arguments the script installs the latest stable release, unless the
+installed version is the same or newer. An exact
+version (with or without the leading v) can also downgrade. Update installs
+the latest stable version if missing or newer. Open Minimon from Applications
+after installation. Uninstall removes only `/Applications/minimon.app` and
+keeps preferences and permissions. The installer refuses Homebrew receipts
+for Minimon, SysBar and ChipBar.
+
+The script checks the ZIP against the GitHub release asset SHA-256, verifies
+the staged bundle ID, version and code signature, then swaps it into place.
+The digest checks download integrity. The ad hoc signature does not verify
+publisher identity.
+
+### Manual download
 
 You can also download the ZIP from [GitHub Releases](https://github.com/ihororlovskyi/minimon/releases/latest), extract it, and move `minimon.app` to Applications. For manual downloads, verify the ZIP's SHA-256 against the release page before opening it.
 

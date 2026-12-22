@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.0.9] — 2026-12-22
+
+### Added
+
+- Install, update and uninstall Minimon from the command line without Homebrew. The script checks the download against the release SHA-256, the bundle ID, the version and the signature before it replaces the app. Settings and permissions stay. Homebrew remains the recommended way.
+
 ## [0.0.8] — 2026-12-22
 
 ### Added
@@ -146,7 +152,8 @@ Initial release.
 - `scripts/update-cask.sh` — bumps `version` / `sha256` in the tap cask.
 - Homebrew tap at [`ihororlovskyi/homebrew-tap`](https://github.com/ihororlovskyi/homebrew-tap), installable via `brew install --cask chipbar`.
 
-[Unreleased]: https://github.com/ihororlovskyi/minimon/compare/v0.0.8...HEAD
+[Unreleased]: https://github.com/ihororlovskyi/minimon/compare/v0.0.9...HEAD
+[0.0.9]: https://github.com/ihororlovskyi/minimon/compare/v0.0.8...v0.0.9
 [0.0.8]: https://github.com/ihororlovskyi/minimon/compare/v0.0.7...v0.0.8
 [0.0.7]: https://github.com/ihororlovskyi/minimon/compare/v0.0.6...v0.0.7
 [0.0.6]: https://github.com/ihororlovskyi/minimon/compare/v0.2.0...v0.0.6
