@@ -37,6 +37,9 @@ curl -fsSL "$installer" | sh -s -- uninstall
 curl -fsSL "$installer" | sh -s -- --help
 ```
 
+If the download fails, the pipe runs nothing but still exits with 0. In your own
+scripts, save the file first: `curl -fsSLo install.sh "$installer" && sh install.sh`.
+
 With no arguments the script installs the latest stable release, unless the
 installed version is the same or newer. An exact
 version (with or without the leading v) can also downgrade. Update installs
