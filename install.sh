@@ -26,7 +26,9 @@ REPO = 'ihororlovskyi/minimon'
 ROOT = '/Applications'
 NAME = 'MiniMon.app'
 # Releases up to 0.0.9 are named minimon.app. Use the name that is really on disk.
-APP = File.join(ROOT, Dir.children(ROOT).find { |name| name.casecmp?(NAME) } || NAME)
+copies = Dir.children(ROOT).select { |name| name.casecmp?(NAME) }
+abort "Found #{copies.sort.join(' and ')} in #{ROOT}. Keep one and retry." if copies.length > 1
+APP = File.join(ROOT, copies.first || NAME)
 VERSION = /\A(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\z/
 MAX_BYTES = 32 * 1024 * 1024
 
@@ -159,7 +161,7 @@ end
 # A swap keeps the old directory name, so give the installed app its current one.
 def rename_installed
   target = File.join(ROOT, NAME)
-  File.rename(APP, target) unless APP == target
+  commit(APP, target) unless APP == target
   target
 rescue SystemCallError => error
   warn "Could not rename #{APP} to #{NAME} (#{error.message}). The app works under the old name."

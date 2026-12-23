@@ -137,6 +137,15 @@ esac""")
                 self.assertIn("0.0.10", (self.app / "Contents/Info.plist").read_text())
                 shutil.rmtree(self.app)
 
+    def test_two_copies_are_refused(self):
+        self.invoke()
+        # A case-insensitive disk cannot hold both names, so fake the directory listing.
+        self.assertEqual(self.script.count("Dir.children(ROOT)"), 1)
+        self.script = self.script.replace("Dir.children(ROOT)", "%w[minimon.app MiniMon.app]")
+        for command in ("install", "update", "uninstall"):
+            self.invoke(command, error="Found MiniMon.app and minimon.app")
+        self.assertTrue(self.app.is_dir())
+
     def test_arguments(self):
         self.assertIn("Usage", self.invoke("--help"))
         for args in [["install", "../1"], ["install", "v"], ["update", "1"], ["uninstall", "x"], ["bad"]]:

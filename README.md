@@ -72,7 +72,8 @@ Homebrew now uses the `minimon` cask name. Run `brew update` if your tap still l
 Open the menu for the recent history of system-wide CPU usage, GPU usage and memory pressure. It covers five minutes by default. Choose 5, 10, 15, 20 or 30 minutes or 1 hour as **Chart Period** in Settings. Every chart has 60 segments, so one segment covers 5 seconds in the five-minute view and one minute in the one-hour view. Each segment shows its highest sample, with the newest on the right. The text shows the latest reading. Unfilled segments indicate missing samples, including time before launch. MiniMon always keeps the last hour in memory, so a longer period shows earlier samples at once. History starts over when the app restarts.
 
 - **RAM** shows memory usage. The number is the current percentage of RAM in use. The chart shows the highest macOS memory pressure in each segment. Green means Normal, amber means Warning and red means Critical. Heights represent these three states. Missing readings leave gaps. The percentage stays neutral when macOS reports normal or unavailable memory pressure. Yellow indicates a warning and red indicates critical pressure. High usage alone does not trigger a warning.
-- **Swap** shows the amount of swap currently in use.- **Uptime** shows the time since the last restart, including sleep.
+- **Swap** shows the amount of swap currently in use.
+- **Uptime** shows the time since the last restart, including sleep.
 - **CPU** shows total utilization across all cores, even when the menu bar hides CPU or the Dock shows RAM. Green represents User (including nice time) and red represents System. Both layers come from the same peak sample. The first reading needs two samples. Missing readings leave gaps.
 - **GPU** uses the utilization counter supplied by the graphics driver. A blue baseline indicates a measured zero. Missing counters show “Unavailable” in the menu and a dash in the menu bar.
 

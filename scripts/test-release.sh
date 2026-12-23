@@ -30,7 +30,7 @@ echo "→ Uninstalling previous app installs (cask + /Applications)"
 brew uninstall --cask minimon 2>/dev/null || true
 brew uninstall --cask sysbar 2>/dev/null || true
 brew uninstall --cask chipbar 2>/dev/null || true
-rm -rf /Applications/MiniMon.app /Applications/sysbar.app /Applications/Chipbar.app
+rm -rf /Applications/MiniMon.app /Applications/minimon.app /Applications/sysbar.app /Applications/Chipbar.app
 
 echo "→ Clearing macOS icon cache (sudo)"
 sudo rm -rf /Library/Caches/com.apple.iconservices.store
