@@ -173,6 +173,14 @@ esac""")
         self.assertEqual(self.names(), ["minimon.app"])
         self.assertEqual((self.app / "marker").read_text(), "other")
 
+        # When it cannot be moved back, say where it is instead of reporting success.
+        self.script = self.script.replace("    commit(target, APP)", "    raise Errno::EEXIST")
+        (self.root / "old.app").rename(self.root / "installed.app")
+        shutil.rmtree(self.app)
+        shutil.copytree(self.root / "installed.app", self.apps / "minimon.app")
+        other.mkdir()
+        self.invoke("update", error=f"kept as {self.apps / 'MiniMon.app'}")
+
     def test_downgrade_to_the_old_bundle_name(self):
         self.fixture("0.0.10")
         self.invoke()

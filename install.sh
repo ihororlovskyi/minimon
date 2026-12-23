@@ -164,14 +164,21 @@ end
 def rename_installed(identity)
   target = File.join(ROOT, NAME)
   return target if APP == target
-  commit(APP, target)
+  begin
+    commit(APP, target)
+  rescue SystemCallError => error
+    warn "Could not rename #{APP} to #{NAME} (#{error.message}). The app works under the old name."
+    return APP
+  end
   stat = File.lstat(target)
   return target if [stat.dev, stat.ino] == identity
-  commit(target, APP)
-  abort "Installation changed. The app found there is kept as #{APP}."
-rescue SystemCallError => error
-  warn "Could not rename #{APP} to #{NAME} (#{error.message}). The app works under the old name."
-  APP
+  kept = APP
+  begin
+    commit(target, APP)
+  rescue SystemCallError
+    kept = target
+  end
+  abort "Installation changed. The app found there is kept as #{kept}."
 end
 
 def clean_up(dir)
