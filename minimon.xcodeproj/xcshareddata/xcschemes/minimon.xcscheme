@@ -16,7 +16,7 @@
             <BuildableReference
                BuildableIdentifier = "primary"
                BlueprintIdentifier = "8304803114E754D36D728592"
-               BuildableName = "minimon.app"
+               BuildableName = "MiniMon.app"
                BlueprintName = "minimon"
                ReferencedContainer = "container:minimon.xcodeproj">
             </BuildableReference>
@@ -33,7 +33,7 @@
          <BuildableReference
             BuildableIdentifier = "primary"
             BlueprintIdentifier = "8304803114E754D36D728592"
-            BuildableName = "minimon.app"
+            BuildableName = "MiniMon.app"
             BlueprintName = "minimon"
             ReferencedContainer = "container:minimon.xcodeproj">
          </BuildableReference>
@@ -69,7 +69,7 @@
          <BuildableReference
             BuildableIdentifier = "primary"
             BlueprintIdentifier = "8304803114E754D36D728592"
-            BuildableName = "minimon.app"
+            BuildableName = "MiniMon.app"
             BlueprintName = "minimon"
             ReferencedContainer = "container:minimon.xcodeproj">
          </BuildableReference>
@@ -86,7 +86,7 @@
          <BuildableReference
             BuildableIdentifier = "primary"
             BlueprintIdentifier = "8304803114E754D36D728592"
-            BuildableName = "minimon.app"
+            BuildableName = "MiniMon.app"
             BlueprintName = "minimon"
             ReferencedContainer = "container:minimon.xcodeproj">
          </BuildableReference>

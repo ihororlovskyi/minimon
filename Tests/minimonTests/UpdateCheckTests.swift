@@ -62,12 +62,12 @@ final class UpdateCheckTests: XCTestCase {
         let alert = try XCTUnwrap(alerts.last)
         XCTAssertEqual(alert.buttons.count, i < 2 ? 2 : 1)
         if i < 2 {
-          XCTAssertEqual(alert.messageText, uk ? "Доступне оновлення Minimon" : "Minimon Update Available")
+          XCTAssertEqual(alert.messageText, uk ? "Доступне оновлення MiniMon" : "MiniMon Update Available")
           XCTAssertTrue(alert.informativeText.contains("v0.0.10"))
           XCTAssertTrue(alert.informativeText.contains("0.0.7"))
           XCTAssertEqual(alert.buttons.last?.title, uk ? "Відкрити реліз на GitHub" : "View Release on GitHub")
         } else if i < 4 {
-          XCTAssertEqual(alert.messageText, uk ? "Версія Minimon актуальна" : "Minimon Is Up to Date")
+          XCTAssertEqual(alert.messageText, uk ? "Версія MiniMon актуальна" : "MiniMon Is Up to Date")
         } else {
           XCTAssertEqual(alert.messageText, uk ? "Не вдалося перевірити оновлення" : "Unable to Check for Updates")
         }

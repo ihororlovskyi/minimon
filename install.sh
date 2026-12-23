@@ -17,14 +17,19 @@ USAGE = <<~HELP
     install           Install latest if missing or newer (default).
     install v0.0.8    Install that exact version (also accepts 0.0.8).
     update            Install latest if missing or newer.
-    uninstall         Remove only minimon.app. Keep settings and permissions.
+    uninstall         Remove only MiniMon.app. Keep settings and permissions.
 
-  Quit Minimon first. Open it from Applications after installing.
+  Quit MiniMon first. Open it from Applications after installing.
   For Homebrew installations use brew upgrade/uninstall --cask minimon.
 HELP
 REPO = 'ihororlovskyi/minimon'
 ROOT = '/Applications'
-APP = File.join(ROOT, 'minimon.app')
+NAME = 'MiniMon.app'
+# Releases up to 0.0.9 are named minimon.app. Use the name that is really on disk.
+COPIES = -> { Dir.children(ROOT).select { |name| name.casecmp?(NAME) } }
+copies = COPIES.call
+abort "Found #{copies.sort.join(' and ')} in #{ROOT}. Keep one and retry." if copies.length > 1
+APP = File.join(ROOT, copies.first || NAME)
 VERSION = /\A(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\z/
 MAX_BYTES = 32 * 1024 * 1024
 
@@ -62,7 +67,7 @@ def bundle_version(app)
   unless field.call('CFBundleIdentifier') == 'com.ihororlovskyi.minimon' &&
          field.call('CFBundleExecutable') == 'minimon' &&
          File.executable?(File.join(app, 'Contents/MacOS/minimon'))
-    abort "Not a Minimon bundle: #{app}"
+    abort "Not a MiniMon bundle: #{app}"
   end
   run('/usr/bin/codesign', '--verify', '--deep', '--strict', app)
   version = field.call('CFBundleShortVersionString')
@@ -96,11 +101,13 @@ end
 # Never pass archive paths to the filesystem. Materialize only the known release
 # files as plain bytes in a private directory, without ZIP permissions or links.
 def extract(zip, tmp)
-  files = %w[Info.plist PkgInfo MacOS/minimon Resources/AppIcon.icns _CodeSignature/CodeResources]
-  dirs = %w[minimon.app/ minimon.app/Contents/ minimon.app/Contents/MacOS/
-            minimon.app/Contents/Resources/ minimon.app/Contents/_CodeSignature/]
-  paths = files.map { |f| "minimon.app/Contents/#{f}" }
   names = run('/usr/bin/unzip', '-Z1', zip).lines.map(&:chomp)
+  root = names.first.to_s.split('/').first
+  abort 'Unexpected ZIP contents' unless [NAME, 'minimon.app'].include?(root)
+  files = %w[Info.plist PkgInfo MacOS/minimon Resources/AppIcon.icns _CodeSignature/CodeResources]
+  dirs = ['', 'Contents/', 'Contents/MacOS/', 'Contents/Resources/', 'Contents/_CodeSignature/']
+         .map { |dir| "#{root}/#{dir}" }
+  paths = files.map { |f| "#{root}/Contents/#{f}" }
   abort 'Unexpected ZIP contents' unless names.sort == (paths + dirs).sort
   listing = run('/usr/bin/unzip', '-Z', '-l', zip)
   abort 'Unexpected ZIP file type' unless listing.lines.grep(/\A-/).length == paths.length &&
@@ -112,7 +119,7 @@ def extract(zip, tmp)
     abort "Cannot extract #{entry}" unless ok
     File.chmod(entry.end_with?('/MacOS/minimon') ? 0755 : 0644, dest)
   end
-  File.join(tmp, 'minimon.app')
+  File.join(tmp, root)
 end
 
 # Darwin renamex_np commits in one operation on the same volume. With SWAP,
@@ -123,7 +130,7 @@ def commit(source, dest, swap: false)
                                 [pointer, pointer, Fiddle::TYPE_INT], Fiddle::TYPE_INT)
   flags = swap ? 0x02 : 0x04 # RENAME_SWAP / RENAME_EXCL
   return if rename.call(source, dest, flags).zero?
-  raise SystemCallError.new('Cannot move Minimon', Fiddle.last_error)
+  raise SystemCallError.new('Cannot move MiniMon', Fiddle.last_error)
 end
 
 # Moves the installed app to `moved`. The last check and the move are two steps, so look
@@ -152,6 +159,28 @@ def displace(source, dest, moved, original, swap: false)
   abort "Installation changed. The app found there is kept as #{kept}."
 end
 
+# A swap keeps the old directory name, so give the installed app its current one.
+# As in `displace`, check what was really moved, and put another bundle back.
+def rename_installed(identity)
+  target = File.join(ROOT, NAME)
+  return target if APP == target
+  begin
+    commit(APP, target)
+  rescue SystemCallError => error
+    warn "Could not rename #{APP} to #{NAME} (#{error.message}). The app works under the old name."
+    return APP
+  end
+  stat = File.lstat(target)
+  return target if [stat.dev, stat.ino] == identity
+  kept = APP
+  begin
+    commit(target, APP)
+  rescue SystemCallError
+    kept = target
+  end
+  abort "Installation changed. The app found there is kept as #{kept}."
+end
+
 def clean_up(dir)
   FileUtils.remove_entry(dir)
 rescue SystemCallError => error
@@ -169,8 +198,9 @@ def check_destination(original)
   guard_homebrew
   executable = File.join(APP, 'Contents/MacOS/minimon')
   running = run('/bin/ps', '-ax', '-o', 'comm=').lines.any? { |line| line.strip.casecmp?(executable) }
-  abort 'Quit Minimon and retry.' if running
-  abort 'Installation changed during download' unless installation == original
+  abort 'Quit MiniMon and retry.' if running
+  abort 'Installation changed during download' unless installation == original &&
+                                                    COPIES.call == (original ? [File.basename(APP)] : [])
 end
 
 def main
@@ -192,7 +222,7 @@ def main
   original = installation
   current = original&.first
   if command == 'uninstall' && !current
-    puts 'Minimon is not installed.'
+    puts 'MiniMon is not installed.'
     return
   end
   tmp = Dir.mktmpdir('.minimon-', ROOT)
@@ -201,12 +231,17 @@ def main
       check_destination(original)
       previous = File.join(tmp, 'previous.app')
       displace(APP, previous, previous, original)
-      puts 'Removed Minimon. Settings were preserved.'
+      puts 'Removed MiniMon. Settings were preserved.'
       return
     end
     version, url, digest = release(tmp, requested)
     if !requested && current && (current.split('.').map(&:to_i) <=> version.split('.').map(&:to_i)) >= 0
-      puts "Minimon #{current} is up to date."
+      # Finish a rename that failed during an earlier update.
+      unless File.basename(APP) == NAME
+        check_destination(original)
+        rename_installed(original.last(2))
+      end
+      puts "MiniMon #{current} is up to date."
       return
     end
     zip = File.join(tmp, 'release.zip')
@@ -215,8 +250,9 @@ def main
     staged = extract(zip, tmp)
     abort 'Bundle version mismatch' unless bundle_version(staged) == version
     check_destination(original)
+    stat = File.lstat(staged)
     original ? displace(staged, APP, staged, original, swap: true) : commit(staged, APP)
-    puts "Installed Minimon #{version}. Open #{APP}."
+    puts "Installed MiniMon #{version}. Open #{rename_installed([stat.dev, stat.ino])}."
   ensure
     clean_up(tmp) unless $keep
   end
@@ -225,7 +261,7 @@ end
 begin
   main
 rescue StandardError => error
-  abort "Minimon: #{error.message}"
+  abort "MiniMon: #{error.message}"
 end
 RUBY
 }

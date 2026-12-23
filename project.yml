@@ -10,12 +10,17 @@ targets:
   minimon:
     type: application
     platform: macOS
+    productName: MiniMon
     sources:
       - Sources/minimon
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.ihororlovskyi.minimon
-        MARKETING_VERSION: "0.0.9"
+        # The installer and older releases identify the app by this executable name.
+        PRODUCT_NAME: MiniMon
+        EXECUTABLE_NAME: minimon
+        PRODUCT_MODULE_NAME: minimon
+        MARKETING_VERSION: "0.0.10"
         CURRENT_PROJECT_VERSION: "$(MARKETING_VERSION)"
         MACOSX_DEPLOYMENT_TARGET: "14.0"
         ARCHS: arm64
@@ -55,6 +60,7 @@ targets:
         CODE_SIGNING_ALLOWED: "YES"
         DEVELOPMENT_TEAM: ""
         GENERATE_INFOPLIST_FILE: "YES"
+        TEST_HOST: "$(BUILT_PRODUCTS_DIR)/MiniMon.app/Contents/MacOS/minimon"
 
 schemes:
   minimon:

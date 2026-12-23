@@ -40,33 +40,46 @@ struct LoadHistory {
     var cpu: Double? { cpuUsage?.total }
     var gpu: Double?
     var ram: Double?
+
+    mutating func keepPeaks(of other: Slot) {
+      if let level = other.pressure, level.rawValue > (pressure?.rawValue ?? 0) { pressure = level }
+      // Keep the entire winning sample. Independent maxima can exceed the actual peak.
+      if let usage = other.cpuUsage, usage.total > (cpu ?? -1) { cpuUsage = usage }
+      if let value = other.gpu { gpu = max(value, gpu ?? value) }
+      if let value = other.ram { ram = max(value, ram ?? value) }
+    }
   }
 
+  /// Columns in every chart. A column covers as many seconds as the period has minutes.
   static let count = 60
-  private(set) var slots = Array(repeating: Slot(), count: count)
+  private static let slotSeconds = 5
+  private static let capacity = Preferences.allowedChartMinutes.max()! * 60 / slotSeconds
+  // Always record the longest period, so a longer chart shows past samples at once.
+  private var recorded = Array(repeating: Slot(), count: capacity)
   private var lastBucket: Int?
 
   mutating func record(_ sample: Snapshot, at time: TimeInterval) {
-    let bucket = Int(time / 5)
+    let bucket = Int(time / Double(Self.slotSeconds))
     if let previous = lastBucket, previous != bucket {
-      let shift = bucket < previous ? Self.count : min(Self.count, bucket - previous)
-      slots.removeFirst(shift)
-      slots.append(contentsOf: repeatElement(Slot(), count: shift))
+      let shift = bucket < previous ? Self.capacity : min(Self.capacity, bucket - previous)
+      recorded.removeFirst(shift)
+      recorded.append(contentsOf: repeatElement(Slot(), count: shift))
     }
     lastBucket = bucket
-    let i = Self.count - 1
-    if let pressure = sample.memory.pressure, pressure.rawValue > (slots[i].pressure?.rawValue ?? 0) {
-      slots[i].pressure = pressure
+    recorded[Self.capacity - 1].keepPeaks(of: Slot(
+      pressure: sample.memory.pressure, cpuUsage: sample.cpuUsage, gpu: sample.gpu, ram: sample.ram))
+  }
+
+  func columns(minutes: Int) -> [Slot] {
+    let span = minutes / Self.slotSeconds
+    var columns = Array(repeating: Slot(), count: Self.count)
+    // Group by clock time. Peaks then move only when a new column starts.
+    let newest = (lastBucket ?? 0) % span
+    for (age, slot) in recorded.reversed().enumerated() {
+      let column = Self.count - 1 - (age + span - 1 - newest) / span
+      guard column >= 0 else { break }
+      columns[column].keepPeaks(of: slot)
     }
-    // Keep the entire winning sample. Independent maxima can exceed the actual peak.
-    if let usage = sample.cpuUsage, usage.total > (slots[i].cpu ?? -1) {
-      slots[i].cpuUsage = usage
-    }
-    if let ram = sample.ram {
-      slots[i].ram = max(ram, slots[i].ram ?? ram)
-    }
-    if let gpu = sample.gpu {
-      slots[i].gpu = max(gpu, slots[i].gpu ?? gpu)
-    }
+    return columns
   }
 }

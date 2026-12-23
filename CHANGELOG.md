@@ -6,6 +6,24 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.0.10] — 2026-12-23
+
+### Added
+
+- Choose All as the Dock icon to stack the CPU, GPU and RAM graphs in one square without gaps.
+- Choose a Chart Period of 5, 10, 15, 20 or 30 minutes or 1 hour for the graphs in the menu and Dock. Each of the 60 segments keeps its highest sample.
+- See the time since the last restart, including sleep, under Swap in the menu.
+
+### Changed
+
+- Settings start with Launch at Login and the Dock options.
+- The app is now called MiniMon and installs as `MiniMon.app` instead of `minimon.app`. The command-line installer renames an existing copy. The bundle ID, settings, Homebrew cask name and download file names stay the same.
+- The CPU and GPU Dock icons follow Chart Period, five minutes by default. They previously covered 80 seconds.
+
+### Removed
+
+- The Swap indicator in the menu bar. Swap stays in the menu as an information row. If it was your only indicator, CPU and GPU appear instead.
+
 ## [0.0.9] — 2026-12-22
 
 ### Added
@@ -152,7 +170,8 @@ Initial release.
 - `scripts/update-cask.sh` — bumps `version` / `sha256` in the tap cask.
 - Homebrew tap at [`ihororlovskyi/homebrew-tap`](https://github.com/ihororlovskyi/homebrew-tap), installable via `brew install --cask chipbar`.
 
-[Unreleased]: https://github.com/ihororlovskyi/minimon/compare/v0.0.9...HEAD
+[Unreleased]: https://github.com/ihororlovskyi/minimon/compare/v0.0.10...HEAD
+[0.0.10]: https://github.com/ihororlovskyi/minimon/compare/v0.0.9...v0.0.10
 [0.0.9]: https://github.com/ihororlovskyi/minimon/compare/v0.0.8...v0.0.9
 [0.0.8]: https://github.com/ihororlovskyi/minimon/compare/v0.0.7...v0.0.8
 [0.0.7]: https://github.com/ihororlovskyi/minimon/compare/v0.0.6...v0.0.7

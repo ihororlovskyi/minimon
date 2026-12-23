@@ -11,35 +11,16 @@ final class StatusBarView: NSView {
   private let labelFont = NSFont.systemFont(ofSize: 9, weight: .medium)
   private static let valueFont = NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .medium)
 
-  private(set) var swapValue = "—"
-  static func compactSwap(_ bytes: UInt64?) -> String {
-    guard let bytes else { return "—" }
-    // Match ByteCountFormatter's .memory units (2^30 bytes), rounding half up.
-    let unit: UInt64 = 1 << 30
-    let rounded = bytes / unit + (bytes % unit >= unit / 2 ? 1 : 0)
-    return "\(rounded)GB"
-  }
-
-  private static func swapWidth(_ text: String) -> CGFloat {
-    // Reserve space for ordinary changes in magnitude without moving the other cells.
-    max(41, ceil((text as NSString).size(withAttributes: [.font: valueFont]).width) + 8)
-  }
-
   override var intrinsicContentSize: NSSize {
-    NSSize(width: Self.width(for: visibility, swap: swapValue), height: NSStatusBar.system.thickness)
+    NSSize(width: Self.width(for: visibility), height: NSStatusBar.system.thickness)
   }
 
-  static func width(for visibility: MetricVisibility, swap: String = "—") -> CGFloat {
+  static func width(for visibility: MetricVisibility) -> CGFloat {
     guard visibility.visibleCount > 0 else { return minimumWidth }
-    let count = visibility.visibleCount - (visibility.swap ? 1 : 0)
-    return cellWidth * CGFloat(count) + (visibility.swap ? swapWidth(swap) : 0)
+    return cellWidth * CGFloat(visibility.visibleCount)
   }
 
   func update(with snapshot: Snapshot) {
-    if self.snapshot.memory.swapBytes != snapshot.memory.swapBytes {
-      swapValue = Self.compactSwap(snapshot.memory.swapBytes)
-      if visibility.swap { invalidateIntrinsicContentSize() }
-    }
     self.snapshot = snapshot
     needsDisplay = true
   }
@@ -59,8 +40,7 @@ final class StatusBarView: NSView {
       ("RAM", snapshot.ram, visibility.ram),
     ].compactMap { $0.2 ? ($0.0, $0.1) : nil }
 
-    let swapWidth = visibility.swap ? Self.swapWidth(swapValue) : 0
-    let cellWidth = (bounds.width - swapWidth) / CGFloat(max(1, visibleCells.count))
+    let cellWidth = bounds.width / CGFloat(max(1, visibleCells.count))
     for (index, cell) in visibleCells.enumerated() {
       let frame = NSRect(
         x: CGFloat(index) * cellWidth,
@@ -70,10 +50,6 @@ final class StatusBarView: NSView {
       )
       let percent = cell.1.map { "\(Int(($0 * 100).rounded()))%" } ?? "—"
       drawCell(label: cell.0, value: percent, in: frame)
-    }
-    if visibility.swap {
-      let frame = NSRect(x: bounds.width - swapWidth, y: 0, width: swapWidth, height: bounds.height)
-      drawCell(label: "Swap", value: swapValue, in: frame)
     }
   }
 

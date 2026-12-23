@@ -12,7 +12,7 @@ final class DockTests: XCTestCase {
     XCTAssertFalse(prefs.showInDock)
     XCTAssertEqual(prefs.dockMetric, .cpu)
     var output: [DockReading?] = []
-    let controller = StatusBarController(preferences: prefs, locale: Locale(identifier: "en")) { output.append($0) }
+    let controller = StatusBarController(preferences: prefs, locale: Locale(identifier: "en")) { output.append($0.first) }
     let settings = try XCTUnwrap(controller.menu.item(withTitle: "Settings…"))
     controller.menu.performActionForItem(at: controller.menu.index(of: settings))
     defer { controller.settingsWindow?.close() }
@@ -55,7 +55,7 @@ final class DockTests: XCTestCase {
   func testRenderedTileDistinguishesUnavailableFromIdle() throws {
     @MainActor func render(_ gpu: Double?) throws -> Data {
       let sample = Snapshot(cpu: 0, gpu: gpu, ram: 0)
-      let view = DockMetricView(reading: DockReading(metric: .gpu, snapshot: sample))
+      let view = DockMetricView(readings: [DockReading(metric: .gpu, snapshot: sample)])
       let bitmap = try XCTUnwrap(view.bitmapImageRepForCachingDisplay(in: view.bounds))
       view.cacheDisplay(in: view.bounds, to: bitmap)
       return try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
@@ -68,7 +68,7 @@ final class DockTests: XCTestCase {
     for size in [16, 24, 32, 48, 64, 128] {
       var placeholder: Data?
       for metric in Preferences.Metric.allCases {
-        let missing = DockMetricView(reading: DockReading(metric: metric, snapshot: nil))
+        let missing = DockMetricView(readings: [DockReading(metric: metric, snapshot: nil)])
         missing.setFrameSize(NSSize(width: size, height: size))
         let rep = try XCTUnwrap(missing.bitmapImageRepForCachingDisplay(in: missing.bounds))
         missing.cacheDisplay(in: missing.bounds, to: rep)
@@ -124,9 +124,9 @@ final class DockTests: XCTestCase {
       for scale in [1, 2] {
         let pixels = size * scale
         for metric in [Preferences.Metric.cpu, .ram] {
-          let view = DockMetricView(reading: DockReading(metric: metric, snapshot: sample, slots: slots))
+          let view = DockMetricView(readings: [DockReading(metric: metric, snapshot: sample, slots: slots)])
           let tile = try renderTile(view, size: size, scale: scale)
-          let missing = DockMetricView(reading: DockReading(metric: metric, snapshot: nil))
+          let missing = DockMetricView(readings: [DockReading(metric: metric, snapshot: nil)])
           let blank = try renderTile(missing, size: size, scale: scale)
           let last = pixels - 1
           for index in 0..<pixels {
@@ -154,12 +154,68 @@ final class DockTests: XCTestCase {
     }
   }
 
+  func testAllStacksThreeChartsWithoutSeams() throws {
+    let sample = Snapshot(cpuUsage: CPUUsage(total: 1, system: 0), gpu: 1, ram: 0.5,
+                          memory: MemorySample(pressure: .critical))
+    var history = LoadHistory()
+    for i in 0..<60 { history.record(sample, at: Double(i * 5)) }
+    let slots = history.columns(minutes: 5)
+    let view = DockMetricView(readings: Preferences.DockMetric.all.metrics.map {
+      DockReading(metric: $0, snapshot: sample, slots: slots)
+    })
+    XCTAssertEqual(view.accessibilityLabel(),
+                   "CPU 100%, User 100%, System 0%; GPU 100%; RAM 50%, pressure Critical, 5-minute pressure history")
+    for size in [16, 24, 32, 48, 64, 128] {
+      for scale in [1, 2] {
+        let pixels = size * scale
+        let tile = try renderTile(view, size: size, scale: scale)
+        for x in [0, pixels / 2, pixels - 1] {
+          // Every row belongs to one chart, in order, with no black or blended row between them.
+          var order: [String] = []
+          for y in 0..<pixels {
+            let c = try XCTUnwrap(tile.colorAt(x: x, y: y)?.usingColorSpace(.sRGB))
+            let (r, g, b) = (c.redComponent, c.greenComponent, c.blueComponent)
+            XCTAssertGreaterThan(max(r, g, b), 0.3, "\(size) pt @\(scale)x, row \(y)")
+            let name = g > r && g > b ? "cpu" : (b > g && g > r ? "gpu" : "ram")
+            if order.last != name { order.append(name) }
+          }
+          // System at zero may leave its line on the last CPU row.
+          XCTAssertEqual(order, ["cpu", "gpu", "ram"], "\(size) pt @\(scale)x, column \(x)")
+        }
+      }
+    }
+  }
+
+  func testAllIsSelectableAndPersists() throws {
+    let suite = UUID().uuidString
+    let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let prefs = Preferences(defaults: defaults)
+    prefs.showInDock = true
+    var dock: [DockReading] = []
+    let controller = StatusBarController(preferences: prefs, locale: Locale(identifier: "en")) { dock = $0 }
+    let settings = try XCTUnwrap(controller.menu.item(withTitle: "Settings…"))
+    controller.menu.performActionForItem(at: controller.menu.index(of: settings))
+    defer { controller.settingsWindow?.close() }
+    let picker = controller.dockPicker
+    XCTAssertEqual(picker.itemTitles, ["CPU", "GPU", "RAM", "All"])
+    picker.selectItem(at: 3)
+    XCTAssertTrue(picker.sendAction(picker.action, to: picker.target))
+    controller.update(with: Snapshot(cpu: 0.25, gpu: nil, ram: 0.95))
+    XCTAssertEqual(dock.map(\.metric), [.cpu, .gpu, .ram])
+    XCTAssertEqual(dock.map(\.value), ["25%", "N/A", "95%"])
+    XCTAssertEqual(picker.titleOfSelectedItem, "All")
+    XCTAssertEqual(Preferences(defaults: defaults).dockMetric, .all)
+    controller.showInDock.performClick(nil)
+    XCTAssertTrue(dock.isEmpty)
+  }
+
   private func gpuBitmap(_ peaks: [Double?], size: Int, scale: Int) throws -> NSBitmapImageRep {
     let sample = Snapshot(cpu: 0, gpu: peaks.last ?? nil, ram: 0)
     let slots = peaks.map { LoadHistory.Slot(gpu: $0) }
-    let view = DockMetricView(reading: DockReading(metric: .gpu, snapshot: sample, slots: slots))
+    let view = DockMetricView(readings: [DockReading(metric: .gpu, snapshot: sample, slots: slots)])
     let bitmap = try renderTile(view, size: size, scale: scale)
-    XCTAssertEqual(view.accessibilityLabel(), "GPU " + view.reading.value)
+    XCTAssertEqual(view.accessibilityLabel(), "GPU " + view.readings[0].value)
     return bitmap
   }
 
@@ -188,9 +244,9 @@ final class DockTests: XCTestCase {
     let last = Snapshot(cpu: 0.5, gpu: 0.3, ram: 0.9)
     history.record(first, at: 0)
     history.record(last, at: 10)
-    let cpu = DockReading(metric: .cpu, snapshot: last, slots: history.slots)
-    let gpu = DockReading(metric: .gpu, snapshot: last, slots: history.slots)
-    XCTAssertEqual(cpu.history.map { $0.cpuUsage }.count, 16)
+    let cpu = DockReading(metric: .cpu, snapshot: last, slots: history.columns(minutes: 5))
+    let gpu = DockReading(metric: .gpu, snapshot: last, slots: history.columns(minutes: 5))
+    XCTAssertEqual(cpu.history.map { $0.cpuUsage }.count, 60)
     XCTAssertEqual(cpu.history.map { $0.cpuUsage }.suffix(3).map { $0?.total }, [0.2, nil, 0.5])
     XCTAssertEqual(Array(gpu.history.map { $0.gpu }.suffix(3)), [0.8, nil, 0.3])
     XCTAssertEqual(cpu.value, "50%")
@@ -203,11 +259,11 @@ final class DockTests: XCTestCase {
       let level: MemoryPressure = i == 0 ? .critical : (i == 20 ? .warning : .normal)
       history.record(Snapshot(cpu: 0, gpu: 0, ram: 0.78, memory: MemorySample(pressure: level)), at: Double(i * 5))
     }
-    let reading = DockReading(metric: .ram, snapshot: now, slots: history.slots)
+    let reading = DockReading(metric: .ram, snapshot: now, slots: history.columns(minutes: 5))
     XCTAssertEqual(reading.pressure, .normal)
     XCTAssertEqual(reading.history.count, 60)
     XCTAssertNil(reading.history[30].pressure)
-    let view = DockMetricView(reading: reading)
+    let view = DockMetricView(readings: [reading])
     for size in [16, 32, 64, 128] {
       for scale in [1, 2] {
         let tile = try renderTile(view, size: size, scale: scale)
@@ -227,8 +283,8 @@ final class DockTests: XCTestCase {
   func testRAMColorUsesPressureAndDoesNotLeakIntoCPUOrGPU() throws {
     @MainActor func render(_ metric: Preferences.Metric, _ level: MemoryPressure?) throws -> Data {
       let sample = Snapshot(cpu: 1, gpu: 1, ram: 0.98, memory: MemorySample(pressure: level))
-      let view = DockMetricView(reading: DockReading(metric: metric, snapshot: sample))
-      XCTAssertTrue(view.accessibilityLabel()?.contains(view.reading.value) == true)
+      let view = DockMetricView(readings: [DockReading(metric: metric, snapshot: sample)])
+      XCTAssertTrue(view.accessibilityLabel()?.contains(view.readings[0].value) == true)
       let bitmap = try XCTUnwrap(view.bitmapImageRepForCachingDisplay(in: view.bounds))
       view.cacheDisplay(in: view.bounds, to: bitmap)
       return try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))

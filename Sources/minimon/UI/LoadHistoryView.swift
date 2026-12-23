@@ -64,7 +64,7 @@ enum MenuValueColumn {
   }
 }
 
-// Only the four metrics need a checkmark gutter. AppKit still owns the
+// Only CPU, GPU and RAM need a checkmark gutter. AppKit still owns the
 // underlying menu item, its state, keyboard navigation and accessibility.
 @MainActor
 class MenuReadingView: NSView {
@@ -107,6 +107,35 @@ final class SwapReadingView: MenuReadingView {
     super.draw(dirtyRect)
     // Swap has no graph, so its complete localized amount can extend left.
     MenuValueColumn.draw(Self.displayValue(value), in: bounds, highlighted: highlighted, spansChart: true)
+  }
+}
+
+@MainActor
+final class UptimeReadingView: MenuReadingView {
+  private(set) var value = ""
+
+  static func format(_ seconds: TimeInterval, locale: Locale) -> String {
+    let formatter = DateComponentsFormatter()
+    var calendar = Calendar(identifier: .gregorian)
+    calendar.locale = locale
+    formatter.calendar = calendar
+    formatter.allowedUnits = [.day, .hour, .minute]
+    formatter.unitsStyle = .abbreviated
+    formatter.maximumUnitCount = 2
+    // Round down: the formatter would otherwise turn 1 d 23 h 59 min into 2 days.
+    let unit: TimeInterval = seconds < 86_400 ? 60 : 3_600
+    return formatter.string(from: (seconds / unit).rounded(.down) * unit) ?? "—"
+  }
+
+  func update(_ text: String) {
+    guard value != text else { return }
+    value = text
+    needsDisplay = true
+  }
+
+  override func draw(_ dirtyRect: NSRect) {
+    super.draw(dirtyRect)
+    MenuValueColumn.draw(value, in: bounds, highlighted: false, spansChart: true)
   }
 }
 
