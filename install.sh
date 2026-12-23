@@ -160,10 +160,15 @@ def displace(source, dest, moved, original, swap: false)
 end
 
 # A swap keeps the old directory name, so give the installed app its current one.
-def rename_installed
+# As in `displace`, check what was really moved, and put another bundle back.
+def rename_installed(identity)
   target = File.join(ROOT, NAME)
-  commit(APP, target) unless APP == target
-  target
+  return target if APP == target
+  commit(APP, target)
+  stat = File.lstat(target)
+  return target if [stat.dev, stat.ino] == identity
+  commit(target, APP)
+  abort "Installation changed. The app found there is kept as #{APP}."
 rescue SystemCallError => error
   warn "Could not rename #{APP} to #{NAME} (#{error.message}). The app works under the old name."
   APP
@@ -227,7 +232,7 @@ def main
       # Finish a rename that failed during an earlier update.
       unless File.basename(APP) == NAME
         check_destination(original)
-        rename_installed
+        rename_installed(original.last(2))
       end
       puts "MiniMon #{current} is up to date."
       return
@@ -238,8 +243,9 @@ def main
     staged = extract(zip, tmp)
     abort 'Bundle version mismatch' unless bundle_version(staged) == version
     check_destination(original)
+    stat = File.lstat(staged)
     original ? displace(staged, APP, staged, original, swap: true) : commit(staged, APP)
-    puts "Installed MiniMon #{version}. Open #{rename_installed}."
+    puts "Installed MiniMon #{version}. Open #{rename_installed([stat.dev, stat.ino])}."
   ensure
     clean_up(tmp) unless $keep
   end

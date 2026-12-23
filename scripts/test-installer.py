@@ -147,7 +147,7 @@ esac""")
         self.assertTrue(self.app.is_dir())
 
     def test_copy_that_appears_during_download_is_kept(self):
-        line = "    check_destination(original)\n    original ? displace"
+        line = "    check_destination(original)\n    stat = File.lstat(staged)"
         self.assertEqual(self.script.count(line), 1)
         self.script = self.script.replace(line, "    Dir.mkdir(File.join(ROOT, 'minimon.app'))\n" + line)
         # Hide the new folder from the path check, as a case-sensitive disk would.
@@ -158,6 +158,26 @@ esac""")
     def test_update_finishes_a_failed_rename(self):
         shutil.copytree(self.root / "MiniMon.app", self.apps / "minimon.app")
         self.assertIn("up to date", self.invoke("update"))
+        self.assertEqual(self.names(), ["MiniMon.app"])
+
+    def test_replacement_before_the_rename_keeps_its_name(self):
+        shutil.copytree(self.root / "MiniMon.app", self.apps / "minimon.app")
+        other = self.root / "other.app"
+        other.mkdir()
+        (other / "marker").write_text("other")
+        line = "  commit(APP, target)\n"
+        self.assertEqual(self.script.count(line), 1)
+        self.script = self.script.replace(line, f"  File.rename(APP, {str(self.root / 'old.app')!r}); "
+                                                f"File.rename({str(other)!r}, APP)\n{line}")
+        self.invoke("update", error="Installation changed")
+        self.assertEqual(self.names(), ["minimon.app"])
+        self.assertEqual((self.app / "marker").read_text(), "other")
+
+    def test_downgrade_to_the_old_bundle_name(self):
+        self.fixture("0.0.10")
+        self.invoke()
+        self.fixture("0.0.9", name="minimon.app")
+        self.assertIn("Installed MiniMon 0.0.9", self.invoke("install", "0.0.9"))
         self.assertEqual(self.names(), ["MiniMon.app"])
 
     def test_arguments(self):
