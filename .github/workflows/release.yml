@@ -46,6 +46,8 @@ jobs:
           test "$(git rev-parse HEAD)" = "$(git rev-parse "$GITHUB_REF_NAME^{commit}")"
           version="${GITHUB_REF_NAME#v}"
           ditto -x -k "build/minimon-$version.zip" "$RUNNER_TEMP/verify"
+          # The runner's disk ignores case, so compare the name itself.
+          test "$(ls "$RUNNER_TEMP/verify")" = MiniMon.app
           app="$RUNNER_TEMP/verify/MiniMon.app"
           codesign --verify --deep --strict "$app"
           test "$(plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.plist")" = "$version"

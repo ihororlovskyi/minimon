@@ -146,6 +146,20 @@ esac""")
             self.invoke(command, error="Found MiniMon.app and minimon.app")
         self.assertTrue(self.app.is_dir())
 
+    def test_copy_that_appears_during_download_is_kept(self):
+        line = "    check_destination(original)\n    original ? displace"
+        self.assertEqual(self.script.count(line), 1)
+        self.script = self.script.replace(line, "    Dir.mkdir(File.join(ROOT, 'minimon.app'))\n" + line)
+        # Hide the new folder from the path check, as a case-sensitive disk would.
+        self.script = self.script.replace("unless installation == original &&", "unless")
+        self.invoke(error="Installation changed")
+        self.assertEqual(self.names(), ["minimon.app"])
+
+    def test_update_finishes_a_failed_rename(self):
+        shutil.copytree(self.root / "MiniMon.app", self.apps / "minimon.app")
+        self.assertIn("up to date", self.invoke("update"))
+        self.assertEqual(self.names(), ["MiniMon.app"])
+
     def test_arguments(self):
         self.assertIn("Usage", self.invoke("--help"))
         for args in [["install", "../1"], ["install", "v"], ["update", "1"], ["uninstall", "x"], ["bad"]]:

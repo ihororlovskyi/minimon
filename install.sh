@@ -26,7 +26,8 @@ REPO = 'ihororlovskyi/minimon'
 ROOT = '/Applications'
 NAME = 'MiniMon.app'
 # Releases up to 0.0.9 are named minimon.app. Use the name that is really on disk.
-copies = Dir.children(ROOT).select { |name| name.casecmp?(NAME) }
+COPIES = -> { Dir.children(ROOT).select { |name| name.casecmp?(NAME) } }
+copies = COPIES.call
 abort "Found #{copies.sort.join(' and ')} in #{ROOT}. Keep one and retry." if copies.length > 1
 APP = File.join(ROOT, copies.first || NAME)
 VERSION = /\A(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\z/
@@ -186,7 +187,8 @@ def check_destination(original)
   executable = File.join(APP, 'Contents/MacOS/minimon')
   running = run('/bin/ps', '-ax', '-o', 'comm=').lines.any? { |line| line.strip.casecmp?(executable) }
   abort 'Quit MiniMon and retry.' if running
-  abort 'Installation changed during download' unless installation == original
+  abort 'Installation changed during download' unless installation == original &&
+                                                    COPIES.call == (original ? [File.basename(APP)] : [])
 end
 
 def main
@@ -222,6 +224,11 @@ def main
     end
     version, url, digest = release(tmp, requested)
     if !requested && current && (current.split('.').map(&:to_i) <=> version.split('.').map(&:to_i)) >= 0
+      # Finish a rename that failed during an earlier update.
+      unless File.basename(APP) == NAME
+        check_destination(original)
+        rename_installed
+      end
       puts "MiniMon #{current} is up to date."
       return
     end
