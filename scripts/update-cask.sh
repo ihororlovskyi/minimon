@@ -8,6 +8,8 @@ CASK="${3:?usage: update-cask.sh <version> <sha256> <cask-path>}"
 # macOS sed needs -i ''
 sed -i '' -E "s/^[[:space:]]*version \".*\"/  version \"$VERSION\"/" "$CASK"
 sed -i '' -E "s/^[[:space:]]*sha256 \".*\"/  sha256 \"$SHA\"/" "$CASK"
+# Releases up to 0.0.9 shipped minimon.app.
+sed -i '' -e 's/Minimon/MiniMon/g' -e 's/"minimon\.app"/"MiniMon.app"/' "$CASK"
 
 echo "Updated $CASK to version $VERSION (sha256 $SHA)"
 grep -E "^[[:space:]]*(version|sha256)" "$CASK"

@@ -17,7 +17,7 @@ struct StableRelease: Decodable {
     defer { session.finishTasksAndInvalidate() }
     var request = URLRequest(url: endpoint, timeoutInterval: 12)
     request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
-    request.setValue("Minimon", forHTTPHeaderField: "User-Agent")
+    request.setValue("MiniMon", forHTTPHeaderField: "User-Agent")
     let (data, response) = try await session.data(for: request)
     guard let http = response as? HTTPURLResponse, http.statusCode == 200,
           http.url == endpoint else { throw URLError(.badServerResponse) }
@@ -91,7 +91,7 @@ final class UpdateCheck: NSObject, NSMenuItemValidation {
       do {
         let data = try await fetch()
         if let tag = try StableRelease.newerTag(data: data, current: current) {
-          alert.messageText = ukrainian ? "Доступне оновлення Minimon" : "Minimon Update Available"
+          alert.messageText = ukrainian ? "Доступне оновлення MiniMon" : "MiniMon Update Available"
           alert.informativeText = ukrainian
             ? "Доступна версія \(tag). Встановлено \(current)."
             : "Version \(tag) is available. You have \(current)."
@@ -102,7 +102,7 @@ final class UpdateCheck: NSObject, NSMenuItemValidation {
           }
           return
         }
-        alert.messageText = ukrainian ? "Версія Minimon актуальна" : "Minimon Is Up to Date"
+        alert.messageText = ukrainian ? "Версія MiniMon актуальна" : "MiniMon Is Up to Date"
         alert.informativeText = ukrainian ? "Встановлено \(current)." : "Installed version: \(current)."
       } catch {
         alert.alertStyle = .warning

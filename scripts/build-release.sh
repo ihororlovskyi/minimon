@@ -36,7 +36,7 @@ xcodebuild \
   -exportPath "$EXPORT_DIR" \
   -exportOptionsPlist "$ROOT/scripts/ExportOptions.plist"
 
-APP="$EXPORT_DIR/minimon.app"
+APP="$EXPORT_DIR/MiniMon.app"
 
 # Stamp the UTC build date before signing — editing Info.plist afterwards breaks
 # the signature.

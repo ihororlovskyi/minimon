@@ -12,7 +12,7 @@ set -euo pipefail
 
 VERSION="${1:?usage: $0 <version>   # e.g. 0.0.6}"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-APP_NAME="minimon.app"
+APP_NAME="MiniMon.app"
 APP_PATH="/Applications/${APP_NAME}"
 ZIP="${ROOT}/build/minimon-${VERSION}.zip"
 UNZIP_DIR="${ROOT}/build/unzip"
@@ -30,7 +30,7 @@ echo "→ Uninstalling previous app installs (cask + /Applications)"
 brew uninstall --cask minimon 2>/dev/null || true
 brew uninstall --cask sysbar 2>/dev/null || true
 brew uninstall --cask chipbar 2>/dev/null || true
-rm -rf /Applications/minimon.app /Applications/sysbar.app /Applications/Chipbar.app
+rm -rf /Applications/MiniMon.app /Applications/sysbar.app /Applications/Chipbar.app
 
 echo "→ Clearing macOS icon cache (sudo)"
 sudo rm -rf /Library/Caches/com.apple.iconservices.store
@@ -52,8 +52,8 @@ open "${APP_PATH}"
 echo
 echo "✓ Done."
 echo "  Verify visually:"
-echo "    - Finder: open /Applications  (icon should be minimon.app)"
-echo "    - About Minimon / Про Minimon: open the submenu with Right Arrow, check name and version"
+echo "    - Finder: open /Applications  (icon should be MiniMon.app)"
+echo "    - About MiniMon / Про MiniMon: open the submenu with Right Arrow, check name and version"
 echo "    - Check that VoiceOver announces the version and date on the About item"
 echo "    - Check the localized build or release date and press Return on GitHub to open the repository"
-echo "    - Quit row: 'Quit minimon'"
+echo "    - Quit row: 'Quit MiniMon'"

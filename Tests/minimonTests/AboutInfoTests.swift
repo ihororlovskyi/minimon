@@ -28,12 +28,12 @@ final class AboutInfoTests: XCTestCase {
     XCTAssertEqual(about.action, NSSelectorFromString("showAbout"))
     XCTAssertTrue(controller.responds(to: about.action))
     XCTAssertEqual(StatusBarController.repositoryURL.absoluteString, "https://github.com/ihororlovskyi/minimon")
-    XCTAssertEqual(menu.item(withTitle: "Quit Minimon")?.keyEquivalent, "q")
+    XCTAssertEqual(menu.item(withTitle: "Quit MiniMon")?.keyEquivalent, "q")
 
     let info = ["CFBundleShortVersionString": version, AboutInfo.buildDateKey: "2026-12-21"]
     for (locale, date) in [(english, "21 Dec 2026"), (ukrainian, "21 груд. 2026")] {
       let options = StatusBarController.aboutOptions(info: info, locale: locale)
-      XCTAssertEqual(options[.applicationName] as? String, "Minimon")
+      XCTAssertEqual(options[.applicationName] as? String, "MiniMon")
       XCTAssertEqual(options[.applicationVersion] as? String, "v" + version + "\n" + date)
       XCTAssertEqual(options[.version] as? String, "")
       let credits = try XCTUnwrap(options[.credits] as? NSAttributedString)
@@ -83,8 +83,8 @@ final class AboutInfoTests: XCTestCase {
   }
 
   func testLocalizedAboutWithoutInventedDatesOrDuplicateVersions() {
-    XCTAssertEqual(AboutInfo.title(locale: english), "About Minimon")
-    XCTAssertEqual(AboutInfo.title(locale: ukrainian), "Про Minimon")
+    XCTAssertEqual(AboutInfo.title(locale: english), "About MiniMon")
+    XCTAssertEqual(AboutInfo.title(locale: ukrainian), "Про MiniMon")
     XCTAssertEqual(AboutInfo.displayVersion(info: [:]), "")
     XCTAssertEqual(AboutInfo.versionBlock(info: ["CFBundleShortVersionString": "v0.0.7"], locale: english), "v0.0.7")
     XCTAssertEqual(AboutInfo.versionBlock(info: [AboutInfo.buildDateKey: "2026-12-21"], locale: english), "21 Dec 2026")

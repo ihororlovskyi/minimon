@@ -35,7 +35,7 @@ enum AboutInfo {
   }
 
   static func title(locale: Locale) -> String {
-    locale.language.languageCode?.identifier == "uk" ? "Про Minimon" : "About Minimon"
+    locale.language.languageCode?.identifier == "uk" ? "Про MiniMon" : "About MiniMon"
   }
 
   static func displayVersion(info: [String: Any]) -> String {

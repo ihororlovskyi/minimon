@@ -16,8 +16,11 @@ final class StatusBarController: NSObject {
   let versionLabel = AboutVersionLabel(labelWithString: "")
   private let swapItem = NSMenuItem(title: "Swap", action: nil, keyEquivalent: "")
   let swapReading = SwapReadingView(frame: .zero)
+  private let uptimeItem = NSMenuItem()
+  let uptimeReading = UptimeReadingView(frame: .zero)
   private let intervals = [0.5, 1, 2, 5]
   let intervalPicker = NSPopUpButton()
+  let periodPicker = NSPopUpButton()
   let dockPicker = NSPopUpButton()
   let showInDock = NSButton(checkboxWithTitle: "", target: nil, action: nil)
   let loginButton = NSButton(checkboxWithTitle: "", target: nil, action: nil)
@@ -31,19 +34,19 @@ final class StatusBarController: NSObject {
   private var metricRows: [(NSMenuItem, MetricReadingView)] {
     [(cpuItem, cpuReading), (gpuItem, gpuReading), (ramItem, ramReading)]
   }
+  // Swap and Uptime only inform. They have no menu bar indicator and no checkmark.
   private var readingRows: [(NSMenuItem, MenuReadingView)] {
-    metricRows.map { ($0.0, $0.1) } + [(swapItem, swapReading)]
+    metricRows.map { ($0.0, $0.1) } + [(swapItem, swapReading), (uptimeItem, uptimeReading)]
   }
   private let historyView = LoadHistoryView()
   private let preferences: Preferences
 
-  private let displayDock: @MainActor (DockReading?) -> Void
+  private let displayDock: @MainActor ([DockReading]) -> Void
   private var latestSnapshot: Snapshot?
-  private var selectedDockMetric: Preferences.Metric?
 
   init(preferences: Preferences, locale: Locale = AboutInfo.menuLocale(),
        updateCheck: UpdateCheck? = nil,
-       displayDock: @escaping @MainActor (DockReading?) -> Void = { DockMetricView.display($0) }) {
+       displayDock: @escaping @MainActor ([DockReading]) -> Void = { DockMetricView.display($0) }) {
     self.updateCheck = updateCheck ?? UpdateCheck()
     self.locale = locale
     self.ukrainian = locale.language.languageCode?.identifier == "uk"
@@ -52,7 +55,7 @@ final class StatusBarController: NSObject {
     let initialWidth = StatusBarView.width(for: preferences.metricVisibility)
     self.statusItem = NSStatusBar.system.statusItem(withLength: initialWidth)
     self.view = StatusBarView(frame: NSRect(x: 0, y: 0, width: initialWidth, height: NSStatusBar.system.thickness))
-    self.menu = NSMenu(title: "Minimon")
+    self.menu = NSMenu(title: "MiniMon")
     super.init()
 
     statusItem.button?.addSubview(view)
@@ -72,14 +75,19 @@ final class StatusBarController: NSObject {
   func update(with snapshot: Snapshot) {
     historyView.update(snapshot)
     latestSnapshot = snapshot
-    if let metric = selectedDockMetric {
-      displayDock(DockReading(metric: metric, snapshot: snapshot, slots: historyView.history.slots))
-    }
+    if preferences.showInDock { displayDock(dockReadings) }
     view.update(with: snapshot)
     refreshSwapReading()
-    if preferences.metricVisibility.swap { resizeStatusItem() }
+    refreshUptime()
     updateStatusAccessibility()
-    let slots = historyView.history.slots
+    refreshCharts(snapshot)
+  }
+
+  private func refreshCharts(_ snapshot: Snapshot) {
+    let minutes = preferences.chartMinutes
+    let slots = historyView.history.columns(minutes: minutes)
+    // Every chart has 60 columns, so a column lasts as many seconds as the period has minutes.
+    let seconds = minutes
     cpuReading.update(value: snapshot.cpu.map(percent) ?? "Unavailable", slots: slots)
     gpuReading.update(value: snapshot.gpu.map(percent) ?? "Unavailable", slots: slots)
     ramReading.update(value: snapshot.ram.map(percent) ?? "Unavailable", slots: slots, pressure: snapshot.memory.pressure)
@@ -97,17 +105,17 @@ final class StatusBarController: NSObject {
           case .critical: state = "критичний"
           case nil: state = "недоступно"
           }
-          description = "Тиск на пам’ять: \(state). Графік показує найвищий рівень за кожні 5 секунд протягом 5 хвилин."
+          description = "Тиск на пам’ять: \(state). Графік показує найвищий рівень за кожні \(seconds) секунд протягом \(minutes) хвилин."
           item.setAccessibilityLabel("RAM: зайнято \(reading.value). \(description) Показувати в меню.")
         } else {
-          description = "Memory pressure: \(level?.label ?? "Unavailable"). Chart: highest pressure every 5 seconds over 5 minutes."
+          description = "Memory pressure: \(level?.label ?? "Unavailable"). Chart: highest pressure every \(seconds) seconds over \(minutes) minutes."
           item.setAccessibilityLabel("RAM: \(reading.value) used. \(description) Show in menu bar.")
         }
         item.toolTip = description
       } else {
         let history = ukrainian
-          ? "Піки за кожні 5 секунд протягом 5 хвилин. Показувати в меню."
-          : "Chart: 5 second peaks over 5 minutes. Show in menu bar."
+          ? "Піки за кожні \(seconds) секунд протягом \(minutes) хвилин. Показувати в меню."
+          : "Chart: \(seconds) second peaks over \(minutes) minutes. Show in menu bar."
         item.setAccessibilityLabel("\(item.title): \(reading.value)\(split). \(history)")
       }
     }
@@ -116,21 +124,27 @@ final class StatusBarController: NSObject {
   private func updateStatusAccessibility() {
     guard let snapshot = latestSnapshot else { return }
     let visible = preferences.metricVisibility
-    var labels = ["Minimon"]
+    var labels = ["MiniMon"]
     if visible.cpu { labels.append("CPU \(snapshot.cpu.map(percent) ?? "Unavailable")") }
     if visible.gpu { labels.append("GPU \(snapshot.gpu.map(percent) ?? "Unavailable")") }
     if visible.ram {
       labels.append("RAM \(snapshot.ram.map(percent) ?? "Unavailable") used, memory pressure \(snapshot.memory.pressure?.label ?? "Unavailable")")
     }
-    if visible.swap { labels.append("Swap used " + swapReading.value) }
     statusItem.button?.setAccessibilityLabel(labels.joined(separator: ", "))
   }
 
   private func refreshSwapReading() {
     swapReading.update(bytes: latestSnapshot?.memory.swapBytes, unavailable: ukrainian ? "Недоступно" : "Unavailable")
     swapItem.setAccessibilityLabel(ukrainian
-      ? "Використано Swap: \(swapReading.value). Показувати в меню."
-      : "Swap used: \(swapReading.value), show in menu bar.")
+      ? "Використано Swap: \(swapReading.value)"
+      : "Swap used: \(swapReading.value)")
+  }
+
+  private func refreshUptime() {
+    // This clock keeps running during sleep and ignores changes of the system time.
+    let seconds = Double(clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW)) / 1_000_000_000
+    uptimeReading.update(UptimeReadingView.format(seconds, locale: locale))
+    uptimeItem.setAccessibilityLabel("\(uptimeItem.title): \(uptimeReading.value)")
   }
 
   func refreshIntervalChecks() {
@@ -144,8 +158,7 @@ final class StatusBarController: NSObject {
     cpuItem.state = visibility.cpu ? .on : .off
     gpuItem.state = visibility.gpu ? .on : .off
     ramItem.state = visibility.ram ? .on : .off
-    swapItem.state = visibility.swap ? .on : .off
-    for (item, reading) in readingRows {
+    for (item, reading) in metricRows {
       reading.checked = item.state == .on
       let on = ukrainian ? "Увімкнено" : "Checked"
       let off = ukrainian ? "Вимкнено" : "Unchecked"
@@ -205,9 +218,7 @@ final class StatusBarController: NSObject {
       item.setAccessibilityLabel("\(item.title): Unavailable, show in menu bar")
       menu.addItem(item)
     }
-    swapItem.target = self
-    swapItem.action = #selector(toggleSwap)
-    swapItem.toolTip = "Show Swap in the menu bar"
+    // Without an action AppKit disables the row and dims its title.
     swapReading.setAccessibilityElement(false)
     refreshSwapReading()
     menu.addItem(swapItem)
@@ -216,6 +227,12 @@ final class StatusBarController: NSObject {
     history.setAccessibilityElement(false)
     history.view = historyView
     menu.addItem(history)
+    uptimeItem.title = ukrainian ? "Час роботи" : "Uptime"
+    uptimeItem.toolTip = ukrainian ? "Час від останнього перезавантаження, разом зі сном"
+                                   : "Time since the last restart, including sleep"
+    uptimeReading.setAccessibilityElement(false)
+    refreshUptime()
+    menu.addItem(uptimeItem)
     menu.addItem(.separator())
 
     about.title = AboutInfo.title(locale: locale)
@@ -238,7 +255,7 @@ final class StatusBarController: NSObject {
     menu.addItem(updateCheck.item(ukrainian: ukrainian))
 
     menu.addItem(.separator())
-    let quit = NSMenuItem(title: "Quit Minimon", action: #selector(quitApp), keyEquivalent: "q")
+    let quit = NSMenuItem(title: "Quit MiniMon", action: #selector(quitApp), keyEquivalent: "q")
     quit.target = self
     menu.addItem(quit)
   }
@@ -247,6 +264,7 @@ final class StatusBarController: NSObject {
     let window = settingsWindow ?? makeSettingsWindow()
     settingsWindow = window
     refreshIntervalChecks()
+    periodPicker.selectItem(at: Preferences.allowedChartMinutes.firstIndex(of: preferences.chartMinutes) ?? 0)
     refreshDockControls()
     refreshLoginItemState()
     NSApp.activate(ignoringOtherApps: true)
@@ -256,19 +274,29 @@ final class StatusBarController: NSObject {
   private func makeSettingsWindow() -> NSWindow {
     let window = SettingsWindow(contentRect: .zero, styleMask: [.titled, .closable],
                                 backing: .buffered, defer: false)
-    window.title = ukrainian ? "Налаштування Minimon" : "Minimon Settings"
+    window.title = ukrainian ? "Налаштування MiniMon" : "MiniMon Settings"
     window.isReleasedWhenClosed = false
     window.collectionBehavior = .moveToActiveSpace
     window.delegate = self
 
     let interval = ukrainian ? "Інтервал" : "Interval"
+    let period = ukrainian ? "Період графіків" : "Chart Period"
     let dock = ukrainian ? "Іконка Dock" : "Dock Icon"
     intervalPicker.addItems(withTitles: ukrainian ? ["0,5 с", "1 с", "2 с", "5 с"]
                                                  : ["0.5 sec", "1 sec", "2 sec", "5 sec"])
     intervalPicker.setAccessibilityLabel(interval)
     intervalPicker.target = self
     intervalPicker.action = #selector(selectInterval)
-    dockPicker.addItems(withTitles: Preferences.Metric.allCases.map { $0.rawValue.uppercased() })
+    periodPicker.addItems(withTitles: Preferences.allowedChartMinutes.map { minutes in
+      if minutes == 60 { return ukrainian ? "1 год" : "1 hour" }
+      return "\(minutes) " + (ukrainian ? "хв" : "min")
+    })
+    periodPicker.setAccessibilityLabel(period)
+    periodPicker.target = self
+    periodPicker.action = #selector(selectPeriod)
+    dockPicker.addItems(withTitles: Preferences.DockMetric.allCases.map {
+      $0 == .all ? (ukrainian ? "Усі" : "All") : $0.rawValue.uppercased()
+    })
     dockPicker.setAccessibilityLabel(dock)
     dockPicker.target = self
     dockPicker.action = #selector(selectDockMetric)
@@ -279,10 +307,11 @@ final class StatusBarController: NSObject {
     loginButton.action = #selector(toggleLaunchAtLogin)
 
     let grid = NSGridView(views: [
-      [NSTextField(labelWithString: interval), intervalPicker],
+      [NSGridCell.emptyContentView, loginButton],
       [NSGridCell.emptyContentView, showInDock],
       [NSTextField(labelWithString: dock), dockPicker],
-      [NSGridCell.emptyContentView, loginButton]
+      [NSTextField(labelWithString: interval), intervalPicker],
+      [NSTextField(labelWithString: period), periodPicker]
     ])
     grid.rowSpacing = 12
     grid.columnSpacing = 14
@@ -300,6 +329,7 @@ final class StatusBarController: NSObject {
       grid.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -22),
       grid.widthAnchor.constraint(greaterThanOrEqualToConstant: 300),
       intervalPicker.widthAnchor.constraint(equalToConstant: 120),
+      periodPicker.widthAnchor.constraint(equalTo: intervalPicker.widthAnchor),
       dockPicker.widthAnchor.constraint(equalTo: intervalPicker.widthAnchor)
     ])
     window.setContentSize(content.fittingSize)
@@ -328,7 +358,7 @@ final class StatusBarController: NSObject {
   static func aboutOptions(info: [String: Any] = Bundle.main.infoDictionary ?? [:],
                            locale: Locale) -> [NSApplication.AboutPanelOptionKey: Any] {
     return [
-      .applicationName: "Minimon",
+      .applicationName: "MiniMon",
       .applicationVersion: AboutInfo.versionBlock(info: info, locale: locale),
       // Omitting this key lets AppKit append CFBundleVersion in parentheses.
       .version: "",
@@ -340,9 +370,7 @@ final class StatusBarController: NSObject {
   @objc private func toggleGPU() { toggle(.gpu, item: gpuItem) }
   @objc private func toggleRAM() { toggle(.ram, item: ramItem) }
 
-  @objc private func toggleSwap() { toggle(.swap, item: swapItem) }
-
-  private func toggle(_ metric: Preferences.MenuMetric, item: NSMenuItem) {
+  private func toggle(_ metric: Preferences.Metric, item: NSMenuItem) {
     let nextVisible = item.state != .on
     if preferences.setMetricVisible(metric, nextVisible) {
       refreshVisibilityChecks()
@@ -358,16 +386,30 @@ final class StatusBarController: NSObject {
     refreshIntervalChecks()
   }
 
+  @objc private func selectPeriod() {
+    let index = periodPicker.indexOfSelectedItem
+    guard Preferences.allowedChartMinutes.indices.contains(index) else { return }
+    preferences.chartMinutes = Preferences.allowedChartMinutes[index]
+    if let latestSnapshot { refreshCharts(latestSnapshot) }
+    refreshDock()
+  }
+
+  private var dockReadings: [DockReading] {
+    let minutes = preferences.chartMinutes
+    let slots = historyView.history.columns(minutes: minutes)
+    return preferences.dockMetric.metrics.map {
+      DockReading(metric: $0, snapshot: latestSnapshot, slots: slots, minutes: minutes)
+    }
+  }
+
   private func refreshDockControls() {
     showInDock.state = preferences.showInDock ? .on : .off
-    dockPicker.selectItem(withTitle: preferences.dockMetric.rawValue.uppercased())
+    dockPicker.selectItem(at: Preferences.DockMetric.allCases.firstIndex(of: preferences.dockMetric) ?? 0)
   }
 
   private func refreshDock() {
-    let metric = preferences.dockMetric
-    selectedDockMetric = preferences.showInDock ? metric : nil
     refreshDockControls()
-    displayDock(selectedDockMetric.map { DockReading(metric: $0, snapshot: latestSnapshot, slots: historyView.history.slots) })
+    displayDock(preferences.showInDock ? dockReadings : [])
   }
 
   @objc private func toggleDock() {
@@ -377,9 +419,8 @@ final class StatusBarController: NSObject {
 
   @objc private func selectDockMetric() {
     let index = dockPicker.indexOfSelectedItem
-    guard Preferences.Metric.allCases.indices.contains(index) else { return }
-    let metric = Preferences.Metric.allCases[index]
-    preferences.dockMetric = metric
+    guard Preferences.DockMetric.allCases.indices.contains(index) else { return }
+    preferences.dockMetric = Preferences.DockMetric.allCases[index]
     refreshDock()
   }
 
@@ -403,11 +444,11 @@ final class StatusBarController: NSObject {
   private func presentLoginItemError(_ error: Error) {
     let alert = NSAlert()
     alert.messageText = ukrainian ? "Не вдалося змінити автозапуск" : "Could not change the login item"
-    alert.informativeText = ukrainian ? error.localizedDescription + "\n\nПеремістіть minimon.app у /Applications і повторіть спробу." : """
+    alert.informativeText = ukrainian ? error.localizedDescription + "\n\nПеремістіть MiniMon.app у /Applications і повторіть спробу." : """
       \(error.localizedDescription)
 
       Registration usually fails when the app runs from outside /Applications. \
-      Move minimon.app to /Applications and try again.
+      Move MiniMon.app to /Applications and try again.
       """
     alert.alertStyle = .warning
     alert.runModal()

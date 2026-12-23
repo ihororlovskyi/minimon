@@ -46,10 +46,10 @@ jobs:
           test "$(git rev-parse HEAD)" = "$(git rev-parse "$GITHUB_REF_NAME^{commit}")"
           version="${GITHUB_REF_NAME#v}"
           ditto -x -k "build/minimon-$version.zip" "$RUNNER_TEMP/verify"
-          app="$RUNNER_TEMP/verify/minimon.app"
+          app="$RUNNER_TEMP/verify/MiniMon.app"
           codesign --verify --deep --strict "$app"
           test "$(plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.plist")" = "$version"
-          diff -qr build/export/minimon.app "$app"
+          diff -qr build/export/MiniMon.app "$app"
 
       - name: Create GitHub release
         env:
@@ -60,13 +60,13 @@ jobs:
             test -s "$RUNNER_TEMP/notes.md"
             printf '\nSHA-256: `%s`\n' "${{ steps.build.outputs.sha }}" >> "$RUNNER_TEMP/notes.md"
             gh release create "$GITHUB_REF_NAME" build/minimon-0.0.8.zip --verify-tag \
-              --notes-file "$RUNNER_TEMP/notes.md" --title "Minimon $GITHUB_REF_NAME"
+              --notes-file "$RUNNER_TEMP/notes.md" --title "MiniMon $GITHUB_REF_NAME"
             exit 0
           fi
           gh release create "${{ github.ref_name }}" \
             "build/minimon-${{ steps.ver.outputs.version }}.zip" \
             --generate-notes \
-            --title "minimon ${{ github.ref_name }}"
+            --title "MiniMon ${{ github.ref_name }}"
 
       # Coordinate v0.0.8 separately with the concurrent tap update.
       - name: Checkout homebrew-tap

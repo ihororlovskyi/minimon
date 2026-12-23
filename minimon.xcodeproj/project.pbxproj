@@ -83,11 +83,11 @@
 		C7BFBB60E6C3BA8CC021F680 /* Snapshot.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Snapshot.swift; sourceTree = "<group>"; };
 		C7D33BF2647DED0C5C7B8684 /* HistoryChart.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HistoryChart.swift; sourceTree = "<group>"; };
 		C83205B0BDB869EE57087423 /* LoginItem.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LoginItem.swift; sourceTree = "<group>"; };
+		CE0FEF158AFA5DE3B0061DA0 /* MiniMon.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = MiniMon.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		D9A50D6A48940FC35054883D /* LoadHistory.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LoadHistory.swift; sourceTree = "<group>"; };
 		DC0AAFA025D13963F8F42444 /* CPUReaderTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CPUReaderTests.swift; sourceTree = "<group>"; };
 		E301A38FF27D2DBD47BCB26B /* StatusBarViewSnapshotTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StatusBarViewSnapshotTests.swift; sourceTree = "<group>"; };
 		E594B703C76200BE04D7F8D5 /* SnapshotHelpers.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SnapshotHelpers.swift; sourceTree = "<group>"; };
-		E5DD4910DD3926320F454DEE /* minimon.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = minimon.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		EED0D358E7169482983DCF13 /* minimonTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = minimonTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		EF646DF43E2F607958850D7B /* AppIcon.icns */ = {isa = PBXFileReference; lastKnownFileType = image.icns; path = AppIcon.icns; sourceTree = "<group>"; };
 		F5AEA2B87CB1753EAA94C670 /* LoginItemTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LoginItemTests.swift; sourceTree = "<group>"; };
@@ -108,7 +108,7 @@
 		5923AB53CFA5A82FA5DB419E /* Products */ = {
 			isa = PBXGroup;
 			children = (
-				E5DD4910DD3926320F454DEE /* minimon.app */,
+				CE0FEF158AFA5DE3B0061DA0 /* MiniMon.app */,
 				EED0D358E7169482983DCF13 /* minimonTests.xctest */,
 			);
 			name = Products;
@@ -251,7 +251,7 @@
 			packageProductDependencies = (
 			);
 			productName = minimon;
-			productReference = E5DD4910DD3926320F454DEE /* minimon.app */;
+			productReference = CE0FEF158AFA5DE3B0061DA0 /* MiniMon.app */;
 			productType = "com.apple.product-type.application";
 		};
 /* End PBXNativeTarget section */
@@ -383,13 +383,16 @@
 				CURRENT_PROJECT_VERSION = "$(MARKETING_VERSION)";
 				DEVELOPMENT_TEAM = "";
 				"EXCLUDED_ARCHS[sdk=*]" = x86_64;
+				EXECUTABLE_NAME = minimon;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = Sources/minimon/App/Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/../Frameworks";
 				MACOSX_DEPLOYMENT_TARGET = 14.0;
-				MARKETING_VERSION = 0.0.9;
+				MARKETING_VERSION = 0.0.10;
 				ONLY_ACTIVE_ARCH = NO;
 				PRODUCT_BUNDLE_IDENTIFIER = com.ihororlovskyi.minimon;
+				PRODUCT_MODULE_NAME = minimon;
+				PRODUCT_NAME = MiniMon;
 				SDKROOT = macosx;
 				SWIFT_VERSION = 5.0;
 			};
@@ -479,7 +482,7 @@
 				PRODUCT_BUNDLE_IDENTIFIER = com.ihororlovskyi.minimonTests;
 				SDKROOT = macosx;
 				SWIFT_VERSION = 5.0;
-				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/minimon.app/Contents/MacOS/minimon";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/MiniMon.app/Contents/MacOS/minimon";
 			};
 			name = Debug;
 		};
@@ -504,7 +507,7 @@
 				PRODUCT_BUNDLE_IDENTIFIER = com.ihororlovskyi.minimonTests;
 				SDKROOT = macosx;
 				SWIFT_VERSION = 5.0;
-				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/minimon.app/Contents/MacOS/minimon";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/MiniMon.app/Contents/MacOS/minimon";
 			};
 			name = Release;
 		};
@@ -577,13 +580,16 @@
 				CURRENT_PROJECT_VERSION = "$(MARKETING_VERSION)";
 				DEVELOPMENT_TEAM = "";
 				"EXCLUDED_ARCHS[sdk=*]" = x86_64;
+				EXECUTABLE_NAME = minimon;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = Sources/minimon/App/Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/../Frameworks";
 				MACOSX_DEPLOYMENT_TARGET = 14.0;
-				MARKETING_VERSION = 0.0.9;
+				MARKETING_VERSION = 0.0.10;
 				ONLY_ACTIVE_ARCH = YES;
 				PRODUCT_BUNDLE_IDENTIFIER = com.ihororlovskyi.minimon;
+				PRODUCT_MODULE_NAME = minimon;
+				PRODUCT_NAME = MiniMon;
 				SDKROOT = macosx;
 				SWIFT_VERSION = 5.0;
 			};

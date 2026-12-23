@@ -7,8 +7,10 @@ struct DockReading: Equatable {
   let pressure: MemoryPressure?
   let history: [LoadHistory.Slot]
   let breakdown: String?
+  let minutes: Int
 
-  init(metric: Preferences.Metric, snapshot: Snapshot?, slots: [LoadHistory.Slot] = []) {
+  init(metric: Preferences.Metric, snapshot: Snapshot?, slots: [LoadHistory.Slot] = [], minutes: Int = 5) {
+    self.minutes = minutes
     pressure = metric == .ram ? snapshot?.memory.pressure : nil
     self.metric = metric
     let value: Double?
@@ -23,31 +25,39 @@ struct DockReading: Equatable {
       : slots
     // Store only the selected series, so unrelated changes do not redraw the Dock.
     switch metric {
-    case .cpu: history = samples.suffix(16).map { LoadHistory.Slot(cpuUsage: $0.cpuUsage) }
-    case .gpu: history = samples.suffix(16).map { LoadHistory.Slot(gpu: $0.gpu) }
-    case .ram: history = samples.suffix(LoadHistory.count).map { LoadHistory.Slot(pressure: $0.pressure) }
+    case .cpu: history = samples.map { LoadHistory.Slot(cpuUsage: $0.cpuUsage) }
+    case .gpu: history = samples.map { LoadHistory.Slot(gpu: $0.gpu) }
+    case .ram: history = samples.map { LoadHistory.Slot(pressure: $0.pressure) }
     }
     breakdown = metric == .cpu ? snapshot?.cpuUsage?.breakdown : nil
   }
 
   var title: String { metric.rawValue.uppercased() }
   var value: String { percent.map { "\($0)%" } ?? "N/A" }
+
+  var hasData: Bool {
+    history.contains { $0.cpuUsage != nil || $0.gpu != nil || $0.pressure != nil }
+  }
+
+  var accessibilityLabel: String {
+    let level = metric == .ram ? ", pressure \(pressure?.label ?? "Unavailable"), \(minutes)-minute pressure history" : ""
+    let split = breakdown.map { ", \($0)" } ?? ""
+    return "\(title) \(value)\(split)\(level)"
+  }
 }
 
 @MainActor
 final class DockMetricView: NSView {
-  private(set) var reading: DockReading {
+  private(set) var readings: [DockReading] {
     didSet { updateAccessibility() }
   }
 
   private func updateAccessibility() {
-    let pressure = reading.metric == .ram ? ", pressure \(reading.pressure?.label ?? "Unavailable"), five-minute pressure history" : ""
-    let split = reading.breakdown.map { ", \($0)" } ?? ""
-    setAccessibilityLabel("\(reading.title) \(reading.value)\(split)\(pressure)")
+    setAccessibilityLabel(readings.map(\.accessibilityLabel).joined(separator: "; "))
   }
 
-  init(reading: DockReading) {
-    self.reading = reading
+  init(readings: [DockReading]) {
+    self.readings = readings
     super.init(frame: NSRect(x: 0, y: 0, width: 128, height: 128))
     setAccessibilityElement(true)
     setAccessibilityRole(.image)
@@ -56,19 +66,20 @@ final class DockMetricView: NSView {
 
   required init?(coder: NSCoder) { nil }
 
-  static func display(_ reading: DockReading?) {
+  /// No readings hide the Dock icon.
+  static func display(_ readings: [DockReading]) {
     let tile = NSApp.dockTile
-    guard let reading else {
+    guard !readings.isEmpty else {
       if tile.contentView is DockMetricView { tile.contentView = nil }
       if NSApp.activationPolicy() == .regular { NSApp.setActivationPolicy(.accessory) }
       return
     }
     if NSApp.activationPolicy() != .regular { NSApp.setActivationPolicy(.regular) }
     if let view = tile.contentView as? DockMetricView {
-      guard view.reading != reading else { return }
-      view.reading = reading
+      guard view.readings != readings else { return }
+      view.readings = readings
     } else {
-      tile.contentView = DockMetricView(reading: reading)
+      tile.contentView = DockMetricView(readings: readings)
     }
     tile.display()
   }
@@ -84,12 +95,16 @@ final class DockMetricView: NSView {
     NSColor.black.setFill()
     let square = NSRect(x: 0, y: 0, width: 128, height: 128)
     square.fill()
-    let hasData = reading.history.contains {
-      $0.cpuUsage != nil || $0.gpu != nil || $0.pressure != nil
+    guard readings.contains(where: \.hasData) else { drawUnavailable(); return }
+    let pixel = 1 / abs(context.ctm.a)
+    // Stack from the top. Whole-pixel edges leave no seams between charts.
+    func edge(_ index: Int) -> CGFloat {
+      square.maxY - (square.height * CGFloat(index) / CGFloat(readings.count) / pixel).rounded() * pixel
     }
-    guard hasData else { drawUnavailable(); return }
-    HistoryChart.draw(reading.metric, slots: reading.history, in: square,
-                      pixel: 1 / abs(context.ctm.a))
+    for (index, reading) in readings.enumerated() {
+      let band = NSRect(x: square.minX, y: edge(index + 1), width: square.width, height: edge(index) - edge(index + 1))
+      HistoryChart.draw(reading.metric, slots: reading.history, in: band, pixel: pixel)
+    }
   }
 
   private func drawUnavailable() {
