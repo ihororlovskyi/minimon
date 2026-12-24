@@ -413,6 +413,54 @@ final class HistoryMenuTests: XCTestCase {
     }
   }
 
+  func testValuesEndAtTheRightInsetOfAWiderMenu() throws {
+    for width in [235, 262, 320] {
+      for scale in [1, 2] {
+        let cpu = MetricReadingView(.cpu), swap = SwapReadingView(), uptime = UptimeReadingView()
+        cpu.update(value: "27%", slots: [])
+        swap.update(bytes: 0, unavailable: "Unavailable")
+        uptime.update("17 год 36 хв")
+        for row in [cpu, swap, uptime] as [MenuReadingView] {
+          row.setFrameSize(NSSize(width: width, height: 22))
+          let bitmap = try XCTUnwrap(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: width * scale,
+            pixelsHigh: 22 * scale, bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true,
+            isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
+          bitmap.size = row.bounds.size
+          NSGraphicsContext.saveGraphicsState()
+          NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: bitmap)
+          row.draw(row.bounds)
+          NSGraphicsContext.restoreGraphicsState()
+          let last = try XCTUnwrap((0..<bitmap.pixelsWide).last { x in
+            (0..<bitmap.pixelsHigh).contains { (bitmap.colorAt(x: x, y: $0)?.alphaComponent ?? 0) > 0.1 }
+          })
+          XCTAssertEqual(CGFloat(last + 1) / CGFloat(scale), CGFloat(width) - 13, accuracy: 2, "\(width) @\(scale)x")
+        }
+      }
+    }
+  }
+
+  func testRowsFillTheMenuAndTheLongestVersionFits() throws {
+    for language in ["en_US", "uk_UA"] {
+      let suite = UUID().uuidString
+      let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+      defer { defaults.removePersistentDomain(forName: suite) }
+      let controller = StatusBarController(preferences: Preferences(defaults: defaults),
+        locale: Locale(identifier: language),
+        info: ["CFBundleShortVersionString": "0.0.11", AboutInfo.prereleaseKey: "rc10"]) { _ in }
+      let menu = controller.menu
+      controller.update(with: Snapshot(cpu: 1, gpu: 1, ram: 1, memory: MemorySample(swapBytes: 13_142_599_926)))
+      controller.menuWillOpen(menu)
+      let width = menu.size.width
+      for item in menu.items {
+        if let row = item.view as? MenuReadingView { XCTAssertEqual(row.frame.width, width, "\(item.title)") }
+      }
+      // The overlaid version has room beside the About title.
+      let title = (menu.items[0].title as NSString).size(withAttributes: [.font: NSFont.menuFont(ofSize: 0)]).width
+      XCTAssertEqual(controller.versionLabel.stringValue, "v0.0.11-rc10")
+      XCTAssertLessThan(MenuReadingView.titleInset + title + 16 + controller.versionLabel.frame.width + 11, width)
+    }
+  }
+
   /// The names must read as normal text at the inset of the native rows, in both appearances.
   func testRowNamesAreDrawnInTheLabelColorAtTheNativeInset() throws {
     for appearance in [NSAppearance.Name.aqua, .darkAqua] {

@@ -9,7 +9,7 @@ final class UpdateCheckTests: XCTestCase {
   }
 
   /// Detection over a fake disk that holds exactly these files and their parents.
-  private func detect(_ bundle: String, files: [String]) -> UpdateMethod {
+  private func detect(_ bundle: String, files: [String], links: Set<String> = []) -> UpdateMethod {
     var paths: Set<String> = []
     for file in files {
       var url = URL(fileURLWithPath: file)
@@ -21,7 +21,7 @@ final class UpdateCheckTests: XCTestCase {
     return UpdateMethod.detect(bundlePath: bundle, exists: { paths.contains($0) }, list: { folder in
       paths.filter { URL(fileURLWithPath: $0).deletingLastPathComponent().path == folder }
         .map { URL(fileURLWithPath: $0).lastPathComponent }
-    })
+    }, isLink: { links.contains($0) })
   }
 
   func testNumericComparisonAndInvalidReleases() throws {
@@ -63,11 +63,15 @@ final class UpdateCheckTests: XCTestCase {
     func detect(_ path: String = "/Applications/MiniMon.app", _ files: [String] = []) -> UpdateMethod {
       self.detect(path, files: files)
     }
-    for room in ["/opt/homebrew/Caskroom/minimon", "/usr/local/Caskroom/minimon"] {
+    for prefix in ["/opt/homebrew", "/usr/local"] {
+      let room = prefix + "/Caskroom/minimon"
       let metadata = room + "/.metadata"
       for name in ["minimon.json", "minimon.rb"] {
         let caskfile = metadata + "/0.0.10/20261223022240.377/Casks/" + name
-        XCTAssertEqual(detect("/Applications/MiniMon.app", [caskfile]), .homebrew)
+        XCTAssertEqual(detect("/Applications/MiniMon.app", [caskfile]), .homebrew(prefix))
+        // Homebrew skips a linked cask folder, and install.sh refuses it.
+        XCTAssertEqual(self.detect("/Applications/MiniMon.app", files: [caskfile], links: [room]), .unknown)
+        XCTAssertEqual(self.detect("/Applications/MiniMon.app", files: [], links: [room]), .unknown)
       }
       // Leftovers without a caskfile: brew cannot upgrade and install.sh refuses.
       for leftover in [room + "/0.0.10", metadata + "/INSTALL_RECEIPT.json",
@@ -79,13 +83,19 @@ final class UpdateCheckTests: XCTestCase {
         metadata + "/0.0.9/20261101000000.000/Casks/minimon.json", metadata + "/0.0.10/20261223000000.000/Casks",
       ]), .unknown)
     }
+    XCTAssertEqual(detect("/Applications/MiniMon.app", [
+      "/opt/homebrew/Caskroom/minimon/0.0.10", "/usr/local/Caskroom/minimon/.metadata/0.0.10/1/Casks/minimon.rb",
+    ]), .homebrew("/usr/local"))
     XCTAssertEqual(detect(), .installer)
     XCTAssertEqual(detect("/Applications/MiniMon.app", ["/opt/homebrew/Caskroom/sysbar/1"]), .unknown)
     XCTAssertEqual(detect("/Users/me/build/MiniMon.app", ["/opt/homebrew/Caskroom/minimon/x"]), .unknown)
-    XCTAssertEqual(UpdateMethod.homebrew.command, "brew update && brew upgrade --cask minimon")
+    XCTAssertEqual(UpdateMethod.homebrew("/opt/homebrew").command,
+                   "/opt/homebrew/bin/brew update && /opt/homebrew/bin/brew upgrade --cask minimon")
+    XCTAssertEqual(UpdateMethod.homebrew("/usr/local").command,
+                   "/usr/local/bin/brew update && /usr/local/bin/brew upgrade --cask minimon")
     XCTAssertTrue(UpdateMethod.installer.command?.hasSuffix("/main/install.sh | sh -s -- update") == true)
     XCTAssertNil(UpdateMethod.unknown.command)
-    XCTAssertFalse([UpdateMethod.homebrew, .installer].contains { $0.command!.contains("\n") })
+    XCTAssertFalse([UpdateMethod.homebrew("/opt/homebrew"), .installer].contains { $0.command!.contains("\n") })
     XCTAssertTrue(TerminalLauncher.script.contains("newline NO"))
   }
 
@@ -103,7 +113,7 @@ final class UpdateCheckTests: XCTestCase {
       requests += 1
       await Task.yield()
       return try results.removeFirst().get()
-    }, open: { opened.append($0) }, present: { presented.append($0) }, method: .homebrew,
+    }, open: { opened.append($0) }, present: { presented.append($0) }, method: .homebrew("/opt/homebrew"),
       prepare: { prepared.append($0); return canPrepare }, copy: { copied.append($0) },
       openTerminalApp: { terminals += 1; return "test.terminal" }, focusTerminal: { focused.append($0) },
       icon: { NSImage(size: NSSize(width: 80, height: 80)) })
@@ -126,7 +136,7 @@ final class UpdateCheckTests: XCTestCase {
     XCTAssertEqual(check.status.stringValue, "Available")
     XCTAssertEqual(check.version.stringValue, "Installed version: v0.0.11")
     XCTAssertTrue(check.details.stringValue.hasPrefix("MiniMon v0.0.12 is ready to install."))
-    XCTAssertEqual(check.command.stringValue, "brew update && brew upgrade --cask minimon")
+    XCTAssertEqual(check.command.stringValue, "/opt/homebrew/bin/brew update && /opt/homebrew/bin/brew upgrade --cask minimon")
     XCTAssertFalse(check.commandBox.isHidden)
     let row = try XCTUnwrap(check.releaseButton.superview as? NSStackView)
     XCTAssertEqual(row.arrangedSubviews.compactMap { ($0 as? NSButton)?.title },
@@ -137,7 +147,7 @@ final class UpdateCheckTests: XCTestCase {
     XCTAssertEqual(opened.map(\.absoluteString), ["https://github.com/ihororlovskyi/minimon/releases/tag/v0.0.12"])
     check.runButton.performClick(nil)
     await check.prepareTask?.value
-    XCTAssertEqual(prepared, ["brew update && brew upgrade --cask minimon"])
+    XCTAssertEqual(prepared, ["/opt/homebrew/bin/brew update && /opt/homebrew/bin/brew upgrade --cask minimon"])
     XCTAssertTrue(check.copyRow.isHidden)
     XCTAssertEqual(check.hint.stringValue, "The command is ready in the terminal. Press Return there to run it.")
     // Clicking again only brings that terminal forward, also after reopening the window.
@@ -168,7 +178,7 @@ final class UpdateCheckTests: XCTestCase {
     await check.openTask?.value
     check.terminalButton.performClick(nil)
     check.runButton.performClick(nil)
-    XCTAssertEqual(copied, ["brew update && brew upgrade --cask minimon"])
+    XCTAssertEqual(copied, ["/opt/homebrew/bin/brew update && /opt/homebrew/bin/brew upgrade --cask minimon"])
     XCTAssertEqual(terminals, 1)
     XCTAssertEqual(focused, ["test.terminal", "test.terminal"])
     XCTAssertEqual(prepared.count, 2)
@@ -239,14 +249,14 @@ final class UpdateCheckTests: XCTestCase {
     XCTAssertEqual(check.availableTag, "v0.0.11")
     check.runButton.performClick(nil)
     await check.prepareTask?.value
-    XCTAssertEqual(prepared, ["brew update && brew upgrade --cask minimon"])
+    XCTAssertEqual(prepared, ["/opt/homebrew/bin/brew update && /opt/homebrew/bin/brew upgrade --cask minimon"])
   }
 
   func testAnOlderPreparationLeavesNothingOnANewerCheck() async {
     var finish: CheckedContinuation<Bool, Never>?
     var prepared = 0
     let check = UpdateCheck(info: ["CFBundleShortVersionString": "0.0.11"], fetch: { self.response("v0.0.12") },
-      present: { _ in }, method: .homebrew, prepare: { _ in
+      present: { _ in }, method: .homebrew("/opt/homebrew"), prepare: { _ in
         prepared += 1
         return await withCheckedContinuation { finish = $0 }
       }, openTerminalApp: { XCTFail("no terminal was asked for"); return nil },
@@ -275,7 +285,7 @@ final class UpdateCheckTests: XCTestCase {
     var finish: CheckedContinuation<String?, Never>?
     var focused: [String] = []
     let check = UpdateCheck(info: ["CFBundleShortVersionString": "0.0.11"], fetch: { self.response("v0.0.12") },
-      present: { _ in }, method: .homebrew, prepare: { _ in false },
+      present: { _ in }, method: .homebrew("/opt/homebrew"), prepare: { _ in false },
       openTerminalApp: {
         opens += 1
         return await withCheckedContinuation { finish = $0 }
@@ -327,7 +337,7 @@ final class UpdateCheckTests: XCTestCase {
     var answers = [response("v0.0.12"), response("v0.0.11")]
     var presented = 0
     let check = UpdateCheck(info: ["CFBundleShortVersionString": "0.0.11"],
-      fetch: { answers.removeFirst() }, present: { _ in presented += 1 }, method: .homebrew,
+      fetch: { answers.removeFirst() }, present: { _ in presented += 1 }, method: .homebrew("/opt/homebrew"),
       icon: { NSImage(size: NSSize(width: 80, height: 80)) })
     let controller = StatusBarController(preferences: Preferences(defaults: defaults),
       locale: Locale(identifier: "en_US"), updateCheck: check,

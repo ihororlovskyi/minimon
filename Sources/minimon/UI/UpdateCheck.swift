@@ -255,7 +255,8 @@ final class UpdateCheck: NSObject {
   private(set) lazy var details = Self.text()
   private(set) lazy var window = makeWindow()
 
-  private static let width: CGFloat = 500
+  // Wide enough for the command with the full path of brew.
+  private static let width: CGFloat = 560
 
   // No key equivalent: a default button would turn blue.
   private func button(_ title: String, _ action: Selector) -> NSButton {
@@ -364,7 +365,7 @@ final class UpdateCheck: NSObject {
     case .available(let tag):
       status.stringValue = tr("Available", "Доступне оновлення")
       details.stringValue = tr("MiniMon \(tag) is ready to install.", "MiniMon \(tag) можна встановити.")
-      if method == .homebrew {
+      if case .homebrew = method {
         details.stringValue += " " + tr("Homebrew may get it a little later.", "У Homebrew вона може з’явитися трохи пізніше.")
       }
     case .failed(let failure):

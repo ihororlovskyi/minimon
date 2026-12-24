@@ -482,6 +482,8 @@ extension StatusBarController: NSMenuDelegate {
 
   func menuWillOpen(_ menu: NSMenu) {
     refreshLoginItemState()
+    // Native items can make the menu wider than the readings need.
+    fillRows(to: menu.size.width)
     // AppKit lays out the popup after menuWillOpen. Use the native item's
     // public screen frame once tracking starts, leaving its event handling intact.
     RunLoop.main.perform(inModes: [.eventTracking]) { [weak self] in
@@ -489,12 +491,21 @@ extension StatusBarController: NSMenuDelegate {
     }
   }
 
+  private func fillRows(to width: CGFloat) {
+    for (_, reading) in readingRows where width > 0 && reading.frame.width != width {
+      reading.setFrameSize(NSSize(width: width, height: MenuReadingView.rowHeight))
+      reading.needsDisplay = true
+    }
+  }
+
   private func positionMenuReadings() {
     guard let window = historyView.window,
           let content = window.contentView else { return }
-    guard !versionLabel.stringValue.isEmpty else { return }
     let row = content.convert(window.convertFromScreen(about.accessibilityFrame()), from: nil)
     guard row.intersects(content.bounds) else { return }
+    // The laid out native row is the measure the version and the values share.
+    fillRows(to: row.width)
+    guard !versionLabel.stringValue.isEmpty else { return }
     // Match the trailing shortcut inset, including the label's text padding.
     versionLabel.setFrameOrigin(NSPoint(x: row.maxX - 11 - versionLabel.frame.width,
                                         y: floor(row.midY - versionLabel.frame.height / 2)))

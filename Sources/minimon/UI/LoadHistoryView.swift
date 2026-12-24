@@ -51,10 +51,8 @@ enum MenuValueColumn {
     let style = NSMutableParagraphStyle()
     style.alignment = .right
     style.lineBreakMode = .byClipping
-    // Keep the metric axis independent of long localized commands and missing labels.
-    var area = bounds
-    if spansChart || value.hasSuffix("%") { area.size.width = min(bounds.width, minimumWidth) }
-    let column = rect(in: area, spansChart: spansChart)
+    // Right-aligned with the version and shortcuts, however wide the menu is.
+    let column = rect(in: bounds, spansChart: spansChart)
     // A reading may become unavailable during menu tracking, when width is fixed.
     let fits = (value as NSString).size(withAttributes: [.font: font]).width <= column.width
     ((fits ? value : "—") as NSString).draw(in: column, withAttributes: [

@@ -97,7 +97,7 @@ final class ScreenshotTests: XCTestCase {
     controller.uptimeReading.update("3h 5m")
     // Leave out only the invisible sizing row.
     let items = controller.menu.items.filter { !($0.view is LoadHistoryView) }
-    let width = MenuValueColumn.minimumWidth
+    let width: CGFloat = 262
     let height = items.reduce(CGFloat(12)) { $0 + ($1.isSeparatorItem ? 11 : 22) }
     try save(NSSize(width: width, height: height), scale: 2, appearance: appearance, name: name) { rect in
       NSColor.windowBackgroundColor.setFill()
@@ -142,7 +142,7 @@ final class ScreenshotTests: XCTestCase {
     var answers: [Result<Data, UpdateFailure>] = []
     var canPrepare = true
     let check = UpdateCheck(info: info, fetch: { try answers.removeFirst().get() }, present: { _ in },
-      method: .homebrew, prepare: { _ in canPrepare }, copy: { _ in }, openTerminalApp: { nil },
+      method: .homebrew("/opt/homebrew"), prepare: { _ in canPrepare }, copy: { _ in }, openTerminalApp: { nil },
       focusTerminal: { _ in }, icon: { icon })
     let controller = StatusBarController(preferences: preferences, locale: locale, updateCheck: check,
       info: info, icon: { icon }, present: { _ in }) { _ in }
@@ -170,6 +170,14 @@ final class ScreenshotTests: XCTestCase {
     await check.task?.value
     try capture(check.window, appearance, "updates-ahead-\(suffix)")
     try await run(.failure(.offline), "failed")
+    // The stable build of the latest release: the plain "up to date".
+    let stable = UpdateCheck(info: ["CFBundleShortVersionString": "0.0.11"], fetch: { release("v0.0.11") },
+      present: { _ in }, method: .homebrew("/opt/homebrew"), icon: { icon })
+    _ = stable.item(ukrainian: AboutInfo.isUkrainian(locale))
+    stable.check()
+    await stable.task?.value
+    try capture(stable.window, appearance, "updates-current-\(suffix)")
+    try capture(stable.window, appearance, "updates-current-\(suffix)")
     try await run(.success(release("v0.0.12")), "available")
     about.setAvailableUpdate(check.availableTag)
     try capture(about.window, appearance, "about-update-\(suffix)")
