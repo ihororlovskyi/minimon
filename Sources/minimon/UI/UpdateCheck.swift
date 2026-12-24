@@ -74,13 +74,14 @@ final class UpdateCheck: NSObject {
   private let present: @MainActor (NSWindow) -> Void
   private let prepare: @MainActor (String) async -> Bool
   private let copy: @MainActor (String) -> Void
-  private let openTerminalApp: @MainActor () -> String?
+  private let openTerminalApp: @MainActor () async -> String?
   private let focusTerminal: @MainActor (String) -> Void
   private let icon: @MainActor () -> NSImage
   let method: UpdateMethod
   private(set) var state: State = .idle
   private(set) var task: Task<Void, Never>?
   private(set) var prepareTask: Task<Void, Never>?
+  private(set) var openTask: Task<Void, Never>?
   // One terminal per command: cleared only by a new check.
   private var attemptedCommand: String?
   /// The terminal that already holds the command, or was opened to paste it into.
@@ -109,7 +110,7 @@ final class UpdateCheck: NSObject {
          NSPasteboard.general.clearContents()
          NSPasteboard.general.setString($0, forType: .string)
        },
-       openTerminalApp: @escaping @MainActor () -> String? = { TerminalLauncher.open() },
+       openTerminalApp: @escaping @MainActor () async -> String? = { await TerminalLauncher.open() },
        focusTerminal: @escaping @MainActor (String) -> Void = { TerminalLauncher.focus($0) },
        icon: @escaping @MainActor () -> NSImage = { NSApp.applicationIconImage }) {
     self.info = info
@@ -220,9 +221,21 @@ final class UpdateCheck: NSObject {
     if let usedTerminal {
       focusTerminal(usedTerminal)
     } else if !openRequested {
-      // Also when the terminal gives no identifier to bring forward later.
+      // One request at a time and one success per check. A failure can be retried.
       openRequested = true
-      usedTerminal = openTerminalApp()
+      let started = generation
+      openTask = Task {
+        let opened = await openTerminalApp()
+        guard started == generation else { return }
+        if let opened {
+          usedTerminal = opened
+        } else {
+          openRequested = false
+          hint.stringValue = tr("Could not open a terminal. Open it yourself and paste the command.",
+                                "Не вдалося відкрити термінал. Відкрийте його самі й вставте команду.")
+          window.fitContent()
+        }
+      }
     }
   }
 

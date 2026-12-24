@@ -6,10 +6,23 @@ import UniformTypeIdentifiers
 enum TerminalLauncher {
   static let iTerm = "com.googlecode.iterm2"
 
-  /// The app macOS opens shell scripts with, which is what terminals set as "default terminal".
+  private static let terminal = "com.apple.Terminal"
+  private static let known: Set<String> = [
+    terminal, iTerm, "com.mitchellh.ghostty", "net.kovidgoyal.kitty", "dev.warp.Warp-Stable",
+    "org.alacritty", "com.github.wez.wezterm", "co.zeit.hyper",
+  ]
+
+  /// The handler of shell scripts is what terminals set as "default terminal". It can
+  /// also be an editor, which would not take a command.
+  static func choose(scriptHandler: String?) -> String {
+    scriptHandler.flatMap { known.contains($0) ? $0 : nil } ?? terminal
+  }
+
   static var preferred: URL? {
-    UTType("com.apple.terminal.shell-script").flatMap { NSWorkspace.shared.urlForApplication(toOpen: $0) }
-      ?? NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.Terminal")
+    let handler = UTType("com.apple.terminal.shell-script")
+      .flatMap { NSWorkspace.shared.urlForApplication(toOpen: $0) }
+    let identifier = choose(scriptHandler: handler.flatMap { Bundle(url: $0)?.bundleIdentifier })
+    return NSWorkspace.shared.urlForApplication(withBundleIdentifier: identifier)
   }
 
   // Only iTerm can type text without sending Return. Terminal's `do script` always runs it.
@@ -42,11 +55,15 @@ enum TerminalLauncher {
     }
   }
 
-  /// Returns the bundle id of the terminal it asked macOS to open.
-  static func open() -> String? {
-    guard !isHostingTests, let app = preferred else { return nil }
-    NSWorkspace.shared.openApplication(at: app, configuration: NSWorkspace.OpenConfiguration())
-    return Bundle(url: app)?.bundleIdentifier
+  /// Returns the bundle id of the terminal that opened, or nil when none did.
+  static func open() async -> String? {
+    guard !isHostingTests, let app = preferred,
+          let identifier = Bundle(url: app)?.bundleIdentifier else { return nil }
+    return await withCheckedContinuation { continuation in
+      NSWorkspace.shared.openApplication(at: app, configuration: NSWorkspace.OpenConfiguration()) { running, _ in
+        continuation.resume(returning: running == nil ? nil : identifier)
+      }
+    }
   }
 
   /// Brings a running terminal forward. Never launches one or opens a window.

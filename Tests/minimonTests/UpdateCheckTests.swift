@@ -8,6 +8,22 @@ final class UpdateCheckTests: XCTestCase {
     Data(#"{"tag_name":"\#(tag)","draft":\#(draft),"prerelease":\#(prerelease),"html_url":"https://example.com"}"#.utf8)
   }
 
+  /// Detection over a fake disk that holds exactly these files and their parents.
+  private func detect(_ bundle: String, files: [String]) -> UpdateMethod {
+    var paths: Set<String> = []
+    for file in files {
+      var url = URL(fileURLWithPath: file)
+      while url.path != "/" {
+        paths.insert(url.path)
+        url.deleteLastPathComponent()
+      }
+    }
+    return UpdateMethod.detect(bundlePath: bundle, exists: { paths.contains($0) }, list: { folder in
+      paths.filter { URL(fileURLWithPath: $0).deletingLastPathComponent().path == folder }
+        .map { URL(fileURLWithPath: $0).lastPathComponent }
+    })
+  }
+
   func testNumericComparisonAndInvalidReleases() throws {
     func compare(_ tag: String, _ current: String, rc: Bool = false) throws -> StableRelease.Comparison {
       try StableRelease.compare(data: response(tag), current: current, isPrerelease: rc)
@@ -44,17 +60,28 @@ final class UpdateCheckTests: XCTestCase {
   }
 
   func testInstallMethodAndItsCommand() {
-    func detect(_ path: String = "/Applications/MiniMon.app", _ present: Set<String> = []) -> UpdateMethod {
-      UpdateMethod.detect(bundlePath: path) { present.contains($0) }
+    func detect(_ path: String = "/Applications/MiniMon.app", _ files: [String] = []) -> UpdateMethod {
+      self.detect(path, files: files)
     }
     for room in ["/opt/homebrew/Caskroom/minimon", "/usr/local/Caskroom/minimon"] {
-      XCTAssertEqual(detect("/Applications/MiniMon.app", [room, room + "/.metadata"]), .homebrew)
-      // A leftover folder without a receipt: brew cannot upgrade and install.sh refuses.
-      XCTAssertEqual(detect("/Applications/MiniMon.app", [room]), .unknown)
+      let metadata = room + "/.metadata"
+      for name in ["minimon.json", "minimon.rb"] {
+        let caskfile = metadata + "/0.0.10/20261223022240.377/Casks/" + name
+        XCTAssertEqual(detect("/Applications/MiniMon.app", [caskfile]), .homebrew)
+      }
+      // Leftovers without a caskfile: brew cannot upgrade and install.sh refuses.
+      for leftover in [room + "/0.0.10", metadata + "/INSTALL_RECEIPT.json",
+                       metadata + "/0.0.10/20261223022240.377/Casks/other.json"] {
+        XCTAssertEqual(detect("/Applications/MiniMon.app", [leftover]), .unknown, leftover)
+      }
+      // Only the newest install counts, as in Homebrew.
+      XCTAssertEqual(detect("/Applications/MiniMon.app", [
+        metadata + "/0.0.9/20261101000000.000/Casks/minimon.json", metadata + "/0.0.10/20261223000000.000/Casks",
+      ]), .unknown)
     }
     XCTAssertEqual(detect(), .installer)
-    XCTAssertEqual(detect("/Applications/MiniMon.app", ["/opt/homebrew/Caskroom/sysbar"]), .unknown)
-    XCTAssertEqual(detect("/Users/me/build/MiniMon.app", ["/opt/homebrew/Caskroom/minimon/.metadata"]), .unknown)
+    XCTAssertEqual(detect("/Applications/MiniMon.app", ["/opt/homebrew/Caskroom/sysbar/1"]), .unknown)
+    XCTAssertEqual(detect("/Users/me/build/MiniMon.app", ["/opt/homebrew/Caskroom/minimon/x"]), .unknown)
     XCTAssertEqual(UpdateMethod.homebrew.command, "brew update && brew upgrade --cask minimon")
     XCTAssertTrue(UpdateMethod.installer.command?.hasSuffix("/main/install.sh | sh -s -- update") == true)
     XCTAssertNil(UpdateMethod.unknown.command)
@@ -138,6 +165,8 @@ final class UpdateCheckTests: XCTestCase {
     // A double click on Open Terminal asks for one terminal, then only brings it forward.
     check.terminalButton.performClick(nil)
     check.terminalButton.performClick(nil)
+    await check.openTask?.value
+    check.terminalButton.performClick(nil)
     check.runButton.performClick(nil)
     XCTAssertEqual(copied, ["brew update && brew upgrade --cask minimon"])
     XCTAssertEqual(terminals, 1)
@@ -194,9 +223,9 @@ final class UpdateCheckTests: XCTestCase {
   func testCandidateSeesAndTakesTheNextStable() async {
     var latest = "v0.0.10"
     var prepared: [String] = []
-    let method = UpdateMethod.detect(bundlePath: "/Applications/MiniMon.app") {
-      $0 == "/opt/homebrew/Caskroom/minimon/.metadata"
-    }
+    let method = detect("/Applications/MiniMon.app", files: [
+      "/opt/homebrew/Caskroom/minimon/.metadata/0.0.10/20261223022240.377/Casks/minimon.json",
+    ])
     let check = UpdateCheck(info: ["CFBundleShortVersionString": "0.0.11", AboutInfo.prereleaseKey: "rc1"],
       fetch: { self.response(latest) }, present: { _ in }, method: method,
       prepare: { prepared.append($0); return true }, icon: { NSImage(size: NSSize(width: 80, height: 80)) })
@@ -241,19 +270,40 @@ final class UpdateCheckTests: XCTestCase {
     XCTAssertEqual(prepared, 2)
   }
 
-  func testTerminalWithoutAnIdentifierIsOpenedOnce() async {
+  func testAFailedOpenCanBeRetriedAndAPendingOneIsNotDoubled() async {
     var opens = 0
+    var finish: CheckedContinuation<String?, Never>?
+    var focused: [String] = []
     let check = UpdateCheck(info: ["CFBundleShortVersionString": "0.0.11"], fetch: { self.response("v0.0.12") },
       present: { _ in }, method: .homebrew, prepare: { _ in false },
-      openTerminalApp: { opens += 1; return nil }, focusTerminal: { _ in XCTFail("nothing to focus") },
-      icon: { NSImage(size: NSSize(width: 80, height: 80)) })
+      openTerminalApp: {
+        opens += 1
+        return await withCheckedContinuation { finish = $0 }
+      }, focusTerminal: { focused.append($0) }, icon: { NSImage(size: NSSize(width: 80, height: 80)) })
     check.check()
     await check.task?.value
     check.runButton.performClick(nil)
     await check.prepareTask?.value
+    for result in [nil, "com.apple.Terminal"] {
+      finish = nil
+      check.terminalButton.performClick(nil)
+      for _ in 0..<1_000 where finish == nil { await Task.yield() }
+      check.terminalButton.performClick(nil)
+      finish?.resume(returning: result)
+      await check.openTask?.value
+      XCTAssertEqual(check.hint.stringValue.hasPrefix("Could not open"), result == nil || opens == 2)
+    }
     check.terminalButton.performClick(nil)
-    check.terminalButton.performClick(nil)
-    XCTAssertEqual(opens, 1)
+    XCTAssertEqual(opens, 2)
+    XCTAssertEqual(focused, ["com.apple.Terminal"])
+  }
+
+  func testOnlyAKnownTerminalIsOpened() {
+    XCTAssertEqual(TerminalLauncher.choose(scriptHandler: TerminalLauncher.iTerm), TerminalLauncher.iTerm)
+    XCTAssertEqual(TerminalLauncher.choose(scriptHandler: "com.mitchellh.ghostty"), "com.mitchellh.ghostty")
+    for editor in ["com.microsoft.VSCode", "com.apple.dt.Xcode", nil] {
+      XCTAssertEqual(TerminalLauncher.choose(scriptHandler: editor), "com.apple.Terminal")
+    }
   }
 
   func testUnknownInstallSuggestsNoCommand() async {
