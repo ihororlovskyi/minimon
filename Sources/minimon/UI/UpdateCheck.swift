@@ -85,6 +85,7 @@ final class UpdateCheck: NSObject {
   private var attemptedCommand: String?
   /// The terminal that already holds the command, or was opened to paste it into.
   private var usedTerminal: String?
+  private var openRequested = false
   private var ukrainian = false
   var onChange: (@MainActor () -> Void)?
 
@@ -146,6 +147,7 @@ final class UpdateCheck: NSObject {
     state = .checking
     attemptedCommand = nil
     usedTerminal = nil
+    openRequested = false
     hint.stringValue = ""
     copyRow.isHidden = true
     render()
@@ -210,7 +212,13 @@ final class UpdateCheck: NSObject {
   }
 
   @objc private func openTerminal() {
-    if let usedTerminal { focusTerminal(usedTerminal) } else { usedTerminal = openTerminalApp() }
+    if let usedTerminal {
+      focusTerminal(usedTerminal)
+    } else if !openRequested {
+      // Also when the terminal gives no identifier to bring forward later.
+      openRequested = true
+      usedTerminal = openTerminalApp()
+    }
   }
 
   private func tr(_ english: String, _ uk: String) -> String { ukrainian ? uk : english }

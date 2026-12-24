@@ -176,12 +176,15 @@ final class ScreenshotTests: XCTestCase {
     about.setAvailableUpdate(check.availableTag)
     try capture(about.window, appearance, "about-update-\(suffix)")
     check.runButton.performClick(nil)
-    await check.task?.value
+    await check.prepareTask?.value
+    XCTAssertFalse(check.hint.isHidden)
+    XCTAssertTrue(check.copyRow.isHidden)
     try capture(check.window, appearance, "updates-prefilled-\(suffix)")
     canPrepare = false
     try await run(.success(release("v0.0.12")), "available")
     check.runButton.performClick(nil)
-    await check.task?.value
+    await check.prepareTask?.value
+    XCTAssertFalse(check.copyRow.isHidden)
     try capture(check.window, appearance, "updates-copy-\(suffix)")
     about.window.close()
     window.close()

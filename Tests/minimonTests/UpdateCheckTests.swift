@@ -210,6 +210,21 @@ final class UpdateCheckTests: XCTestCase {
     XCTAssertEqual(prepared, ["brew update && brew upgrade --cask minimon"])
   }
 
+  func testTerminalWithoutAnIdentifierIsOpenedOnce() async {
+    var opens = 0
+    let check = UpdateCheck(info: ["CFBundleShortVersionString": "0.0.11"], fetch: { self.response("v0.0.12") },
+      present: { _ in }, method: .homebrew, prepare: { _ in false },
+      openTerminalApp: { opens += 1; return nil }, focusTerminal: { _ in XCTFail("nothing to focus") },
+      icon: { NSImage(size: NSSize(width: 80, height: 80)) })
+    check.check()
+    await check.task?.value
+    check.runButton.performClick(nil)
+    await check.prepareTask?.value
+    check.terminalButton.performClick(nil)
+    check.terminalButton.performClick(nil)
+    XCTAssertEqual(opens, 1)
+  }
+
   func testUnknownInstallSuggestsNoCommand() async {
     let check = UpdateCheck(info: ["CFBundleShortVersionString": "0.0.11", AboutInfo.prereleaseKey: "rc1"],
       fetch: { self.response("v0.0.11") }, present: { _ in }, method: .unknown,
