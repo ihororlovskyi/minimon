@@ -174,9 +174,10 @@ final class ScreenshotTests: XCTestCase {
     let stable = UpdateCheck(info: ["CFBundleShortVersionString": "0.0.11"], fetch: { release("v0.0.11") },
       present: { _ in }, method: .homebrew("/opt/homebrew"), icon: { icon })
     _ = stable.item(ukrainian: AboutInfo.isUkrainian(locale))
+    // Set the appearance before the first layout, or the title keeps the system's.
+    stable.window.appearance = NSAppearance(named: appearance)
     stable.check()
     await stable.task?.value
-    try capture(stable.window, appearance, "updates-current-\(suffix)")
     try capture(stable.window, appearance, "updates-current-\(suffix)")
     try await run(.success(release("v0.0.12")), "available")
     about.setAvailableUpdate(check.availableTag)
