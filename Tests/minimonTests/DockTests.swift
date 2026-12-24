@@ -38,7 +38,7 @@ final class DockTests: XCTestCase {
     XCTAssertEqual(output.last??.value, "95%")
     XCTAssertEqual(controller.showInDock.state, .on)
     XCTAssertEqual(controller.dockPicker.titleOfSelectedItem, "RAM")
-    XCTAssertEqual(prefs.metricVisibility, .defaults)
+    XCTAssertEqual(prefs.menuBarCells, .defaults)
     let restored = Preferences(defaults: defaults)
     XCTAssertTrue(restored.showInDock)
     XCTAssertEqual(restored.dockMetric, .ram)

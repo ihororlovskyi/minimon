@@ -54,20 +54,34 @@ final class ScreenshotTests: XCTestCase {
 
   private func renderMenuBar(history: [LoadHistory.Slot], sample: Snapshot) throws {
     for (suffix, appearance) in appearances {
-      for style in Preferences.MenuBarStyle.allCases {
+      for (name, cells) in [
+        ("values", MenuBarCells.allValues), ("charts", .allCharts), ("off", .allOff),
+        ("value-chart-value", MenuBarCells(cpu: .value, gpu: .chart, ram: .value)),
+        ("chart-chart-off", MenuBarCells(cpu: .chart, gpu: .chart, ram: .off)),
+        ("off-value-chart", MenuBarCells(cpu: .off, gpu: .value, ram: .chart)),
+        ("chart", MenuBarCells(cpu: .chart, gpu: .off, ram: .off)),
+        ("value-chart", MenuBarCells(cpu: .value, gpu: .chart, ram: .off)),
+        ("chart-value", MenuBarCells(cpu: .chart, gpu: .value, ram: .off)),
+        ("value-chart-chart", MenuBarCells(cpu: .value, gpu: .chart, ram: .chart)),
+        ("chart-value-value", MenuBarCells(cpu: .chart, gpu: .value, ram: .value)),
+        ("chart-value-chart", MenuBarCells(cpu: .chart, gpu: .value, ram: .chart)),
+      ] {
         for scale in [1, 2] {
           let view = StatusBarView(frame: .zero)
           view.appearance = NSAppearance(named: appearance)
-          view.update(visibility: .allOn)
-          view.update(style: style)
+          view.update(cells: cells)
           view.update(with: sample)
           view.update(slots: history)
-          let size = NSSize(width: view.intrinsicContentSize.width, height: 22)
+          let size = NSSize(width: cells == .allOff ? 22 : StatusBarView.span(for: cells), height: 22)
           view.frame = NSRect(origin: .zero, size: size)
-          try save(size, scale: scale, appearance: appearance, name: "menubar-\(style.rawValue)-\(suffix)@\(scale)x") { rect in
+          try save(size, scale: scale, appearance: appearance, name: "menubar-\(name)-\(suffix)@\(scale)x") { rect in
             (appearance == .darkAqua ? NSColor(white: 0.15, alpha: 1) : NSColor(white: 0.93, alpha: 1)).setFill()
             rect.fill()
-            view.draw(view.bounds)
+            if cells == .allOff {
+              StatusBarView.offIcon.draw(in: rect)
+            } else {
+              view.draw(view.bounds)
+            }
           }
         }
       }
@@ -139,6 +153,7 @@ final class ScreenshotTests: XCTestCase {
     defer { defaults.removePersistentDomain(forName: suite) }
     let preferences = Preferences(defaults: defaults)
     preferences.showInDock = true
+    preferences.setMenuBarMode(.chart, for: .gpu)
     var answers: [Result<Data, UpdateFailure>] = []
     var canPrepare = true
     let check = UpdateCheck(info: info, fetch: { try answers.removeFirst().get() }, present: { _ in },

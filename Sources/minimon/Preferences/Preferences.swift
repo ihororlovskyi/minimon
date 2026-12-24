@@ -1,16 +1,38 @@
 import Foundation
 import Combine
 
-struct MetricVisibility: Equatable, Sendable {
-  var cpu: Bool
-  var gpu: Bool
-  var ram: Bool
+/// What a metric draws in the menu bar.
+enum MenuBarMode: String, CaseIterable, Sendable {
+  case off, value, chart
+}
 
-  static let allOn = MetricVisibility(cpu: true, gpu: true, ram: true)
-  static let defaults = MetricVisibility(cpu: true, gpu: true, ram: false)
+struct MenuBarCells: Equatable, Sendable {
+  var cpu: MenuBarMode
+  var gpu: MenuBarMode
+  var ram: MenuBarMode
 
-  var visibleCount: Int {
-    (cpu ? 1 : 0) + (gpu ? 1 : 0) + (ram ? 1 : 0)
+  static let defaults = MenuBarCells(cpu: .value, gpu: .value, ram: .off)
+
+  subscript(metric: Preferences.Metric) -> MenuBarMode {
+    get {
+      switch metric {
+      case .cpu: return cpu
+      case .gpu: return gpu
+      case .ram: return ram
+      }
+    }
+    set {
+      switch metric {
+      case .cpu: cpu = newValue
+      case .gpu: gpu = newValue
+      case .ram: ram = newValue
+      }
+    }
+  }
+
+  /// The metrics that take up space, in their fixed order.
+  var visible: [Preferences.Metric] {
+    Preferences.Metric.allCases.filter { self[$0] != .off }
   }
 }
 
@@ -22,6 +44,8 @@ final class Preferences {
   static let chartMinutesKey = "minimon.chartMinutes"
   static let allowedChartMinutes = [5, 10, 15, 20, 30, 60]
 
+  /// Visibility and the common style up to 0.0.11-rc3, read once by `migrateMenuBarCells`.
+  static let menuBarStyleKey = "minimon.menuBarStyle"
   static let showCPUKey = "minimon.show.cpu"
   static let showGPUKey = "minimon.show.gpu"
   static let showRAMKey = "minimon.show.ram"
@@ -39,7 +63,7 @@ final class Preferences {
 
   private let defaults: UserDefaults
   private let intervalSubject: CurrentValueSubject<Double, Never>
-  private let visibilitySubject: CurrentValueSubject<MetricVisibility, Never>
+  private(set) var menuBarCells: MenuBarCells
 
   init(defaults: UserDefaults = .standard, legacyDefaults: UserDefaults? = nil) {
     self.defaults = defaults
@@ -47,15 +71,7 @@ final class Preferences {
 
     let initialInterval = Self.loadInterval(defaults: defaults)
     self.intervalSubject = CurrentValueSubject(initialInterval)
-
-    let initialVisibility = MetricVisibility(
-      cpu: Self.loadFlag(defaults: defaults, key: Self.showCPUKey, default: MetricVisibility.defaults.cpu),
-      gpu: Self.loadFlag(defaults: defaults, key: Self.showGPUKey, default: MetricVisibility.defaults.gpu),
-      ram: Self.loadFlag(defaults: defaults, key: Self.showRAMKey, default: MetricVisibility.defaults.ram)
-    )
-    self.visibilitySubject = CurrentValueSubject(
-      initialVisibility.visibleCount == 0 ? .defaults : initialVisibility
-    )
+    self.menuBarCells = Self.migrateMenuBarCells(in: defaults)
   }
 
   var refreshIntervalSeconds: Double {
@@ -71,38 +87,11 @@ final class Preferences {
     intervalSubject.eraseToAnyPublisher()
   }
 
-  var metricVisibility: MetricVisibility {
-    visibilitySubject.value
-  }
+  static func menuBarKey(_ metric: Metric) -> String { "minimon.menuBar.\(metric.rawValue)" }
 
-  var metricVisibilityPublisher: AnyPublisher<MetricVisibility, Never> {
-    visibilitySubject.eraseToAnyPublisher()
-  }
-
-  @discardableResult
-  func setMetricVisible(_ metric: Metric, _ visible: Bool) -> Bool {
-    var next = visibilitySubject.value
-    switch metric {
-    case .cpu: next.cpu = visible
-    case .gpu: next.gpu = visible
-    case .ram: next.ram = visible
-    }
-    if next.visibleCount == 0 { return false }
-    defaults.set(next.cpu, forKey: Self.showCPUKey)
-    defaults.set(next.gpu, forKey: Self.showGPUKey)
-    defaults.set(next.ram, forKey: Self.showRAMKey)
-    visibilitySubject.send(next)
-    return true
-  }
-
-  /// What each visible metric draws in the menu bar.
-  enum MenuBarStyle: String, CaseIterable {
-    case values, charts
-  }
-
-  var menuBarStyle: MenuBarStyle {
-    get { defaults.string(forKey: "minimon.menuBarStyle").flatMap(MenuBarStyle.init(rawValue:)) ?? .values }
-    set { defaults.set(newValue.rawValue, forKey: "minimon.menuBarStyle") }
+  func setMenuBarMode(_ mode: MenuBarMode, for metric: Metric) {
+    menuBarCells[metric] = mode
+    defaults.set(mode.rawValue, forKey: Self.menuBarKey(metric))
   }
 
   var showInDock: Bool {
@@ -143,6 +132,31 @@ final class Preferences {
       }
     }
     defaults.set(true, forKey: legacyMigrationDoneKey)
+  }
+
+  /// Loads the mode of every metric. A metric without one gets it from the older
+  /// visibility and style settings, which stay untouched, and keeps it from then on.
+  private static func migrateMenuBarCells(in defaults: UserDefaults) -> MenuBarCells {
+    let shown: [(metric: Metric, visible: Bool)] = [
+      (.cpu, loadFlag(defaults: defaults, key: showCPUKey, default: true)),
+      (.gpu, loadFlag(defaults: defaults, key: showGPUKey, default: true)),
+      (.ram, loadFlag(defaults: defaults, key: showRAMKey, default: false)),
+    ]
+    // The older settings could not hide everything and showed the defaults instead.
+    let allHidden = !shown.contains { $0.visible }
+    let mode: MenuBarMode = defaults.string(forKey: menuBarStyleKey) == "charts" ? .chart : .value
+    var cells = MenuBarCells.defaults
+    for (metric, visible) in shown {
+      let key = menuBarKey(metric)
+      if let saved = defaults.string(forKey: key).flatMap(MenuBarMode.init(rawValue:)) {
+        cells[metric] = saved
+        continue
+      }
+      let wasVisible = allHidden ? MenuBarCells.defaults[metric] != .off : visible
+      cells[metric] = wasVisible ? mode : .off
+      defaults.set(cells[metric].rawValue, forKey: key)
+    }
+    return cells
   }
 
   private static func isAllowed(_ value: Double) -> Bool {

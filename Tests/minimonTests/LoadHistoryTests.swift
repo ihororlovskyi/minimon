@@ -134,7 +134,7 @@ final class HistoryMenuTests: XCTestCase {
     let prefs = Preferences(defaults: defaults)
     prefs.showInDock = true
     prefs.dockMetric = .ram
-    XCTAssertTrue(prefs.setMetricVisible(.cpu, false))
+    prefs.setMenuBarMode(.off, for: .cpu)
     var dock: DockReading?
     let controller = StatusBarController(preferences: prefs) { dock = $0.first }
     let cpu = controller.menu.items[2]
@@ -142,7 +142,7 @@ final class HistoryMenuTests: XCTestCase {
     XCTAssertTrue(cpu.accessibilityLabel()?.contains("CPU: Unavailable") == true)
     controller.update(with: Snapshot(cpu: 0.42, gpu: 0.5, ram: 0.9))
     XCTAssertTrue(cpu.accessibilityLabel()?.contains("CPU: 42% (User 42%, System 0%)") == true)
-    XCTAssertEqual(controller.menuBarBoxes[0].state, .off)
+    XCTAssertEqual(controller.statusView.cells.cpu, .off)
     XCTAssertEqual(dock?.metric, .ram)
     XCTAssertEqual(dock?.value, "90%")
   }
@@ -306,7 +306,7 @@ final class HistoryMenuTests: XCTestCase {
     for key in ["cpu", "gpu", "ram"] { defaults.set(false, forKey: "minimon.show." + key) }
     defaults.set(true, forKey: "minimon.show.swap")
     let prefs = Preferences(defaults: defaults)
-    XCTAssertEqual(prefs.metricVisibility, .defaults)
+    XCTAssertEqual(prefs.menuBarCells, .defaults)
     prefs.showInDock = true
     prefs.dockMetric = .gpu
     var dock: DockReading?
@@ -353,28 +353,16 @@ final class HistoryMenuTests: XCTestCase {
       defer { controller.settingsWindow?.close() }
       let sample = Snapshot(cpu: 0.42, gpu: 0.55, ram: 0.9, memory: MemorySample(pressure: .warning))
       controller.update(with: sample)
-      let titles = ["CPU", "GPU", "RAM"]
-      let boxes = controller.menuBarBoxes
-      XCTAssertEqual(boxes.map(\.title), titles)
-      // Each step toggles one checkbox. Cover every nonempty subset, then restore defaults.
-      var previous = 3
-      for mask in [3, 1, 5, 4, 6, 2, 3, 7, 3] {
-        if previous != mask {
-          boxes[(previous ^ mask).trailingZeroBitCount].performClick(nil)
-        }
-        previous = mask
+      for cells in MenuBarCells.combinations {
+        for metric in Preferences.Metric.allCases { controller.choose(cells[metric], for: metric) }
         controller.update(with: sample)
-        let expected = [1, 2, 4].map { mask & $0 != 0 }
-        let visible = prefs.metricVisibility
-        XCTAssertEqual([visible.cpu, visible.gpu, visible.ram], expected)
-        XCTAssertEqual(boxes.map { $0.state == .on }, expected)
+        XCTAssertEqual(prefs.menuBarCells, cells)
         XCTAssertTrue(menu.items[6].view === history)
         XCTAssertFalse(history.isHidden)
         XCTAssertEqual(controller.cpuReading.slots.last?.cpu, 0.42)
         XCTAssertEqual(controller.gpuReading.slots.last?.gpu, 0.55)
         XCTAssertEqual(controller.ramReading.value, "90%")
         XCTAssertEqual(controller.ramReading.slots.last?.ram, 0.9)
-        XCTAssertEqual(Preferences(defaults: defaults).metricVisibility, visible)
         XCTAssertEqual(history.history.columns(minutes: 5).last?.cpu, 0.42)
         XCTAssertEqual(history.history.columns(minutes: 5).last?.gpu, 0.55)
         XCTAssertEqual(history.history.columns(minutes: 5).last?.pressure, .warning)

@@ -10,7 +10,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
-- Choose **Charts** as the Menu Bar Style to see live CPU, GPU and memory pressure history in the menu bar instead of percentages.
+- Choose **Off**, **Value** or **Chart** for each of CPU, GPU and RAM in the menu bar. Chart shows the live history instead of the percentage. All three can be off: an icon then opens the menu.
 - Check for Updates opens a window with the installed version, the result and the update command for Homebrew or the command-line installer. Run in Terminal places the command at the iTerm prompt without running it, or offers to copy it.
 - About shows the commit and date of the build, links to release notes and the issue tracker, and the update found by the last check.
 

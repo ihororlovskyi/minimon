@@ -2,51 +2,37 @@ import AppKit
 
 @MainActor
 final class StatusBarView: NSView {
-  static let cellWidth: CGFloat = 110.0 / 3.0
-  static let preferredWidth: CGFloat = cellWidth * 3
-  // Three charts stay narrow enough to fit beside the notch.
-  static let chartWidth: CGFloat = 28
-  static let minimumWidth: CGFloat = 8
+  /// Charts are this tall, so the system highlight shows 1.5 pt above and below them.
+  static let chartHeight: CGFloat = 22
+  private static let chartRadius: CGFloat = 2
+  private static let divider = NSColor(white: 0.57, alpha: 1)
 
   private var snapshot = Snapshot(cpuUsage: nil, gpu: nil, ram: nil)
-  private var visibility: MetricVisibility = .allOn
-  private(set) var style = Preferences.MenuBarStyle.values
+  private(set) var cells = MenuBarCells.defaults
   private(set) var slots: [LoadHistory.Slot] = []
   private let labelFont = NSFont.systemFont(ofSize: 9, weight: .medium)
   private static let valueFont = NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .medium)
 
-  override var intrinsicContentSize: NSSize {
-    NSSize(width: Self.width(for: visibility, style: style), height: NSStatusBar.system.thickness)
-  }
-
-  static func width(for visibility: MetricVisibility, style: Preferences.MenuBarStyle = .values) -> CGFloat {
-    guard visibility.visibleCount > 0 else { return minimumWidth }
-    return (style == .charts ? chartWidth : cellWidth) * CGFloat(visibility.visibleCount)
-  }
-
-  func update(style: Preferences.MenuBarStyle) {
-    self.style = style
-    invalidateIntrinsicContentSize()
-    needsDisplay = true
+  /// Depends only on how many cells are visible, so Value and Chart swap without a jump.
+  static func length(for cells: MenuBarCells) -> CGFloat {
+    let count = cells.visible.count
+    return count == 0 ? NSStatusItem.squareLength : (110 * CGFloat(count) / 3).rounded(.up)
   }
 
   func update(slots: [LoadHistory.Slot]) {
     self.slots = slots
-    if style == .charts { needsDisplay = true }
+    if cells.visible.contains(where: { cells[$0] == .chart }) { needsDisplay = true }
   }
 
   /// Constraints follow the host at any later size; a copied frame can go stale.
-  func pin(to host: NSView) {
+  /// The system keeps empty margins beside the button. `span` covers them, up to
+  /// 2 pt from the edge of the highlight.
+  func pin(to host: NSView, across span: NSView) {
     translatesAutoresizingMaskIntoConstraints = false
-    // The host decides the size. The intrinsic width must never hold an old one.
-    for axis in [NSLayoutConstraint.Orientation.horizontal, .vertical] {
-      setContentCompressionResistancePriority(.init(1), for: axis)
-      setContentHuggingPriority(.init(1), for: axis)
-    }
     host.addSubview(self)
     NSLayoutConstraint.activate([
-      leadingAnchor.constraint(equalTo: host.leadingAnchor),
-      trailingAnchor.constraint(equalTo: host.trailingAnchor),
+      leadingAnchor.constraint(equalTo: span.leadingAnchor),
+      trailingAnchor.constraint(equalTo: span.trailingAnchor),
       topAnchor.constraint(equalTo: host.topAnchor),
       bottomAnchor.constraint(equalTo: host.bottomAnchor),
     ])
@@ -57,55 +43,104 @@ final class StatusBarView: NSView {
     needsDisplay = true
   }
 
-  func update(visibility: MetricVisibility) {
-    self.visibility = visibility
-    invalidateIntrinsicContentSize()
+  func update(cells: MenuBarCells) {
+    self.cells = cells
     needsDisplay = true
   }
 
   override func draw(_ dirtyRect: NSRect) {
     super.draw(dirtyRect)
-    if style == .charts {
-      drawCharts()
-      return
-    }
-
-    let visibleCells: [(String, Double?)] = [
-      ("CPU", snapshot.cpu, visibility.cpu),
-      ("GPU", snapshot.gpu, visibility.gpu),
-      ("RAM", snapshot.ram, visibility.ram),
-    ].compactMap { $0.2 ? ($0.0, $0.1) : nil }
-
-    let cellWidth = bounds.width / CGFloat(max(1, visibleCells.count))
-    for (index, cell) in visibleCells.enumerated() {
-      let frame = NSRect(
-        x: CGFloat(index) * cellWidth,
-        y: 0,
-        width: cellWidth,
-        height: bounds.height
-      )
-      let percent = cell.1.map { "\(Int(($0 * 100).rounded()))%" } ?? "—"
-      drawCell(label: cell.0, value: percent, in: frame)
-    }
-  }
-
-  /// Live history edge to edge, with only a one-pixel line between neighbours.
-  private func drawCharts() {
-    let shown = [visibility.cpu, visibility.gpu, visibility.ram]
-    let metrics = zip(Preferences.Metric.allCases, shown).filter { $0.1 }.map { $0.0 }
+    let metrics = cells.visible
     guard !metrics.isEmpty, let context = NSGraphicsContext.current?.cgContext else { return }
     let pixel = 1 / max(1, abs(context.ctm.a))
+    let hasChart = metrics.contains { cells[$0] == .chart }
+    let height = min(Self.chartHeight, bounds.height)
+    let block = NSRect(x: 0, y: (bounds.height - height) / 2, width: bounds.width, height: height)
     func edge(_ index: Int) -> CGFloat {
       (bounds.width * CGFloat(index) / CGFloat(metrics.count) / pixel).rounded() * pixel
     }
+    if hasChart {
+      // Rounds only the outer corners. Text never reaches them.
+      NSBezierPath(roundedRect: block, xRadius: Self.chartRadius, yRadius: Self.chartRadius).addClip()
+    }
     for (index, metric) in metrics.enumerated() {
-      let chart = NSRect(x: edge(index), y: 0, width: edge(index + 1) - edge(index), height: bounds.height)
-      HistoryChart.draw(metric, slots: slots, in: chart, pixel: pixel)
-      if index > 0 {
-        HistoryChart.separator.setFill()
-        NSRect(x: chart.minX, y: 0, width: pixel, height: bounds.height).fill()
+      let cell = NSRect(x: edge(index), y: block.minY, width: edge(index + 1) - edge(index), height: height)
+      if cells[metric] == .chart {
+        HistoryChart.draw(metric, slots: slots, in: cell, pixel: pixel)
+      } else {
+        drawValue(metric, in: cell)
       }
     }
+    guard hasChart else { return }
+    Self.divider.setFill()
+    for index in 1..<metrics.count {
+      NSRect(x: ((edge(index) - 0.5) / pixel).rounded() * pixel, y: block.minY, width: 1, height: height).fill()
+    }
+  }
+
+  /// Keeps the menu reachable while every metric is off: the app icon as a solid
+  /// tile with its three charts cut out. The system tints the template.
+  static let offIcon: NSImage = {
+    let image = NSImage(size: NSSize(width: 22, height: 22), flipped: true) { _ in
+      guard let context = NSGraphicsContext.current?.cgContext else { return false }
+      func point(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: x, y: y) }
+      let cpu = CGMutablePath()
+      cpu.move(to: point(3, 6.6))
+      cpu.addQuadCurve(to: point(6.1, 5.4), control: point(4.4, 7.2))
+      cpu.addCurve(to: point(9.7, 6.3), control1: point(7.4, 3.8), control2: point(7.9, 7.2))
+      cpu.addCurve(to: point(13.5, 6.6), control1: point(11.5, 5.4), control2: point(12, 6.2))
+      cpu.addCurve(to: point(16.7, 5.3), control1: point(15, 7), control2: point(15.1, 4))
+      cpu.addQuadCurve(to: point(19, 6.4), control: point(18, 6.6))
+      let gpu = CGMutablePath()
+      gpu.move(to: point(3, 10))
+      gpu.addQuadCurve(to: point(5, 10.2), control: point(4, 11.2))
+      gpu.addQuadCurve(to: point(7, 10.1), control: point(6, 9.2))
+      gpu.addLine(to: point(9.7, 10.1))
+      gpu.addCurve(to: point(11.4, 12), control1: point(10.5, 10.1), control2: point(10.1, 12.4))
+      gpu.addQuadCurve(to: point(13.9, 11.2), control: point(13, 12.5))
+      gpu.addCurve(to: point(15.9, 10), control1: point(14.5, 10), control2: point(14.9, 12.6))
+      gpu.addCurve(to: point(19, 10.6), control1: point(16.9, 7.4), control2: point(17.5, 11))
+      let ram = CGMutablePath()
+      ram.move(to: point(3, 15.8))
+      ram.addLine(to: point(19, 15.8))
+
+      // The layer keeps the cut-outs away from whatever the image is drawn on.
+      context.beginTransparencyLayer(auxiliaryInfo: nil)
+      context.setFillColor(.black)
+      context.addPath(CGPath(roundedRect: CGRect(x: 1, y: 1, width: 20, height: 20),
+                             cornerWidth: 4.7, cornerHeight: 4.7, transform: nil))
+      context.fillPath()
+      context.addPath(CGPath(roundedRect: CGRect(x: 3, y: 3, width: 16, height: 16),
+                             cornerWidth: 2.8, cornerHeight: 2.8, transform: nil))
+      context.clip()
+      context.setBlendMode(.destinationOut)
+      context.setLineWidth(1.08)
+      context.setLineJoin(.round)
+      for (line, bottom) in [(cpu, 7.9), (gpu, 13.6), (ram, 19)] as [(CGMutablePath, CGFloat)] {
+        context.addPath(line)
+        context.addLine(to: point(19, bottom))
+        context.addLine(to: point(3, bottom))
+        context.closePath()
+        context.fillPath()
+        context.addPath(line)
+        context.strokePath()
+      }
+      context.endTransparencyLayer()
+      return true
+    }
+    image.isTemplate = true
+    return image
+  }()
+
+  private func drawValue(_ metric: Preferences.Metric, in rect: NSRect) {
+    let usage: Double?
+    switch metric {
+    case .cpu: usage = snapshot.cpu
+    case .gpu: usage = snapshot.gpu
+    case .ram: usage = snapshot.ram
+    }
+    let percent = usage.map { "\(Int(($0 * 100).rounded()))%" } ?? "—"
+    drawCell(label: metric.rawValue.uppercased(), value: percent, in: rect)
   }
 
   private func drawCell(label: String, value: String, in rect: NSRect) {

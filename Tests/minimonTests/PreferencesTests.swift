@@ -71,44 +71,65 @@ final class PreferencesTests: XCTestCase {
     XCTAssertEqual(received, [2])
   }
 
-  func test_metricVisibilityDefaultsHideRAM() {
-    let prefs = Preferences(defaults: defaults)
-    XCTAssertEqual(prefs.metricVisibility, .defaults)
-    XCTAssertEqual(prefs.metricVisibility, MetricVisibility(cpu: true, gpu: true, ram: false))
+  func test_newInstallShowsCPUAndGPUValues() {
+    XCTAssertEqual(Preferences(defaults: defaults).menuBarCells, MenuBarCells(cpu: .value, gpu: .value, ram: .off))
   }
 
-  func test_existingRAMVisibilityIsPreserved() {
+  func test_everyMenuBarCombinationSurvivesARestart() {
+    for cpu in MenuBarMode.allCases {
+      for gpu in MenuBarMode.allCases {
+        for ram in MenuBarMode.allCases {
+          let prefs = Preferences(defaults: defaults)
+          prefs.setMenuBarMode(cpu, for: .cpu)
+          prefs.setMenuBarMode(gpu, for: .gpu)
+          prefs.setMenuBarMode(ram, for: .ram)
+          let expected = MenuBarCells(cpu: cpu, gpu: gpu, ram: ram)
+          XCTAssertEqual(prefs.menuBarCells, expected)
+          XCTAssertEqual(Preferences(defaults: defaults).menuBarCells, expected)
+        }
+      }
+    }
+  }
+
+  func test_olderVisibilityAndStyleBecomeModes() {
+    let styles: [(String?, MenuBarMode)] = [(nil, .value), ("values", .value), ("charts", .chart)]
+    for (style, mode) in styles {
+      for mask in 1..<8 {
+        defaults.removePersistentDomain(forName: suiteName)
+        defaults.set(style, forKey: Preferences.menuBarStyleKey)
+        defaults.set(mask & 1 != 0, forKey: Preferences.showCPUKey)
+        defaults.set(mask & 2 != 0, forKey: Preferences.showGPUKey)
+        defaults.set(mask & 4 != 0, forKey: Preferences.showRAMKey)
+        XCTAssertEqual(Preferences(defaults: defaults).menuBarCells,
+                       MenuBarCells(cpu: mask & 1 != 0 ? mode : .off, gpu: mask & 2 != 0 ? mode : .off,
+                                    ram: mask & 4 != 0 ? mode : .off), "\(style ?? "no style") \(mask)")
+      }
+    }
+  }
+
+  func test_olderStyleAloneAppliesToTheDefaultMetrics() {
+    defaults.set("charts", forKey: Preferences.menuBarStyleKey)
+    XCTAssertEqual(Preferences(defaults: defaults).menuBarCells, MenuBarCells(cpu: .chart, gpu: .chart, ram: .off))
+  }
+
+  func test_olderAllHiddenStateKeepsShowingTheDefaults() {
+    for key in [Preferences.showCPUKey, Preferences.showGPUKey, Preferences.showRAMKey] {
+      defaults.set(false, forKey: key)
+    }
+    XCTAssertEqual(Preferences(defaults: defaults).menuBarCells, .defaults)
+  }
+
+  func test_migrationNeverOverwritesSavedModes() {
+    defaults.set("charts", forKey: Preferences.menuBarStyleKey)
     defaults.set(true, forKey: Preferences.showRAMKey)
-    XCTAssertTrue(Preferences(defaults: defaults).metricVisibility.ram)
-  }
+    defaults.set("off", forKey: Preferences.menuBarKey(.cpu))
+    let expected = MenuBarCells(cpu: .off, gpu: .chart, ram: .chart)
+    XCTAssertEqual(Preferences(defaults: defaults).menuBarCells, expected)
 
-  func test_metricVisibilityRoundTrip() {
-    let prefs = Preferences(defaults: defaults)
-    XCTAssertTrue(prefs.setMetricVisible(.ram, true))
-    XCTAssertTrue(prefs.setMetricVisible(.gpu, false))
-    XCTAssertEqual(prefs.metricVisibility.gpu, false)
-    XCTAssertEqual(prefs.metricVisibility.cpu, true)
-    XCTAssertEqual(prefs.metricVisibility.ram, true)
-
-    let prefs2 = Preferences(defaults: defaults)
-    XCTAssertEqual(prefs2.metricVisibility.gpu, false)
-    XCTAssertEqual(prefs2.metricVisibility.cpu, true)
-    XCTAssertEqual(prefs2.metricVisibility.ram, true)
-  }
-
-  func test_cannotHideLastVisibleMetric() {
-    let prefs = Preferences(defaults: defaults)
-    XCTAssertTrue(prefs.setMetricVisible(.gpu, false))
-    XCTAssertTrue(prefs.setMetricVisible(.ram, false))
-    XCTAssertFalse(prefs.setMetricVisible(.cpu, false))
-    XCTAssertEqual(prefs.metricVisibility.cpu, true)
-  }
-
-  func test_visibilityFallsBackWhenStoredStateIsAllOff() {
-    defaults.set(false, forKey: Preferences.showCPUKey)
-    defaults.set(false, forKey: Preferences.showGPUKey)
+    // The older keys have no effect after the first launch.
+    defaults.set("values", forKey: Preferences.menuBarStyleKey)
     defaults.set(false, forKey: Preferences.showRAMKey)
-    XCTAssertEqual(Preferences(defaults: defaults).metricVisibility, .defaults)
+    XCTAssertEqual(Preferences(defaults: defaults).menuBarCells, expected)
   }
 
   func test_legacySettingsAreMigratedOnce() {
@@ -121,7 +142,7 @@ final class PreferencesTests: XCTestCase {
 
     let prefs = Preferences(defaults: defaults, legacyDefaults: legacy)
     XCTAssertEqual(prefs.refreshIntervalSeconds, 5)
-    XCTAssertEqual(prefs.metricVisibility, MetricVisibility(cpu: true, gpu: false, ram: true))
+    XCTAssertEqual(prefs.menuBarCells, MenuBarCells(cpu: .value, gpu: .off, ram: .value))
     XCTAssertTrue(defaults.bool(forKey: Preferences.legacyMigrationDoneKey))
 
     // Later changes in the new domain are not overwritten by a second launch.
@@ -143,6 +164,6 @@ final class PreferencesTests: XCTestCase {
   func test_noLegacyDomainKeepsDefaults() {
     let prefs = Preferences(defaults: defaults, legacyDefaults: nil)
     XCTAssertEqual(prefs.refreshIntervalSeconds, 1)
-    XCTAssertEqual(prefs.metricVisibility, .defaults)
+    XCTAssertEqual(prefs.menuBarCells, .defaults)
   }
 }

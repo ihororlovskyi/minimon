@@ -25,10 +25,7 @@ final class StatusBarController: NSObject {
   let showInDock = NSButton(checkboxWithTitle: "", target: nil, action: nil)
   let loginButton = NSButton(checkboxWithTitle: "", target: nil, action: nil)
   let loginLabel = NSTextField(labelWithString: "")
-  let menuBarBoxes = Preferences.Metric.allCases.map {
-    NSButton(checkboxWithTitle: $0.rawValue.uppercased(), target: nil, action: nil)
-  }
-  let stylePicker = NSSegmentedControl()
+  let menuBarPickers = Preferences.Metric.allCases.map { _ in NSPopUpButton() }
   private let info: [String: Any]
   private let icon: @MainActor () -> NSImage
   private let open: @MainActor (URL) -> Void
@@ -76,15 +73,13 @@ final class StatusBarController: NSObject {
     self.ukrainian = locale.language.languageCode?.identifier == "uk"
     self.displayDock = displayDock
     self.preferences = preferences
-    let initialWidth = StatusBarView.width(for: preferences.metricVisibility, style: preferences.menuBarStyle)
+    let initialWidth = StatusBarView.length(for: preferences.menuBarCells)
     self.statusItem = isHostingTests ? nil : NSStatusBar.system.statusItem(withLength: initialWidth)
-    self.statusView = StatusBarView(frame: NSRect(x: 0, y: 0, width: initialWidth, height: NSStatusBar.system.thickness))
+    self.statusView = StatusBarView(frame: .zero)
     self.menu = NSMenu(title: "MiniMon")
     super.init()
 
-    if let button = statusItem?.button { statusView.pin(to: button) }
-    statusView.update(visibility: preferences.metricVisibility)
-    statusView.update(style: preferences.menuBarStyle)
+    if let button = statusItem?.button { statusView.pin(to: button, across: button.window?.contentView ?? button) }
     self.updateCheck.onChange = { [weak self] in
       guard let self, self.aboutShown else { return }
       self.aboutWindow.setAvailableUpdate(self.updateCheck.availableTag)
@@ -95,7 +90,7 @@ final class StatusBarController: NSObject {
     statusItem?.menu = menu
     menu.delegate = self
     refreshIntervalChecks()
-    refreshVisibilityChecks()
+    refreshMenuBar()
     refreshLoginItemState()
   }
 
@@ -151,11 +146,11 @@ final class StatusBarController: NSObject {
 
   private func updateStatusAccessibility() {
     guard let snapshot = latestSnapshot else { return }
-    let visible = preferences.metricVisibility
+    let cells = preferences.menuBarCells
     var labels = ["MiniMon"]
-    if visible.cpu { labels.append("CPU \(snapshot.cpu.map(percent) ?? "Unavailable")") }
-    if visible.gpu { labels.append("GPU \(snapshot.gpu.map(percent) ?? "Unavailable")") }
-    if visible.ram {
+    if cells.cpu != .off { labels.append("CPU \(snapshot.cpu.map(percent) ?? "Unavailable")") }
+    if cells.gpu != .off { labels.append("GPU \(snapshot.gpu.map(percent) ?? "Unavailable")") }
+    if cells.ram != .off {
       labels.append("RAM \(snapshot.ram.map(percent) ?? "Unavailable") used, memory pressure \(snapshot.memory.pressure?.label ?? "Unavailable")")
     }
     statusItem?.button?.setAccessibilityLabel(labels.joined(separator: ", "))
@@ -187,12 +182,13 @@ final class StatusBarController: NSObject {
     }
   }
 
-  func refreshVisibilityChecks() {
-    let visibility = preferences.metricVisibility
-    for (box, visible) in zip(menuBarBoxes, [visibility.cpu, visibility.gpu, visibility.ram]) {
-      box.state = visible ? .on : .off
+  private func refreshMenuBar() {
+    let cells = preferences.menuBarCells
+    for (picker, metric) in zip(menuBarPickers, Preferences.Metric.allCases) {
+      picker.selectItem(at: MenuBarMode.allCases.firstIndex(of: cells[metric]) ?? 0)
     }
-    statusView.update(visibility: visibility)
+    statusView.update(cells: cells)
+    statusItem?.button?.image = cells.visible.isEmpty ? StatusBarView.offIcon : nil
     updateStatusAccessibility()
     resizeStatusItem()
   }
@@ -202,7 +198,7 @@ final class StatusBarController: NSObject {
 
   private func resizeStatusItem() {
     // Assign always: a highlighted button or an open menu must not keep an old width.
-    statusWidth = statusView.intrinsicContentSize.width
+    statusWidth = StatusBarView.length(for: statusView.cells)
     statusItem?.length = statusWidth
     statusItem?.button?.layoutSubtreeIfNeeded()
     statusView.needsDisplay = true
@@ -287,9 +283,8 @@ final class StatusBarController: NSObject {
     let window = settingsWindow ?? makeSettingsWindow()
     settingsWindow = window
     refreshIntervalChecks()
-    refreshVisibilityChecks()
+    refreshMenuBar()
     periodPicker.selectItem(at: Preferences.allowedChartMinutes.firstIndex(of: preferences.chartMinutes) ?? 0)
-    stylePicker.selectedSegment = Preferences.MenuBarStyle.allCases.firstIndex(of: preferences.menuBarStyle) ?? 0
     refreshDockControls()
     refreshLoginItemState()
     present(window)
@@ -302,8 +297,7 @@ final class StatusBarController: NSObject {
     let interval = ukrainian ? "Інтервал" : "Interval"
     let period = ukrainian ? "Період графіків" : "Chart Period"
     let dock = ukrainian ? "Іконка Dock" : "Dock Icon"
-    let style = ukrainian ? "Вигляд у рядку меню" : "Menu Bar Style"
-    let shown = ukrainian ? "Показувати в рядку меню" : "Show in Menu Bar"
+    let menuBar = ukrainian ? "Рядок меню" : "Menu Bar"
     let inDock = ukrainian ? "Показувати в Dock" : "Show in Dock"
     intervalPicker.addItems(withTitles: ukrainian ? ["0,5 с", "1 с", "2 с", "5 с"]
                                                  : ["0.5 sec", "1 sec", "2 sec", "5 sec"])
@@ -330,29 +324,27 @@ final class StatusBarController: NSObject {
     loginButton.title = ""
     loginButton.target = self
     loginButton.action = #selector(toggleLaunchAtLogin)
-    for box in menuBarBoxes {
-      box.target = self
-      box.action = #selector(toggleMenuBarMetric)
-      box.setAccessibilityLabel("\(shown): \(box.title)")
-    }
-    let styles = ukrainian ? ["Значення", "Графіки"] : ["Values", "Charts"]
-    stylePicker.segmentCount = styles.count
-    for (index, title) in styles.enumerated() { stylePicker.setLabel(title, forSegment: index) }
-    stylePicker.trackingMode = .selectOne
-    stylePicker.setAccessibilityLabel(style)
-    stylePicker.target = self
-    stylePicker.action = #selector(selectStyle)
+    // The same three titles give every picker the same width.
+    let menuBarRow = NSStackView(views: zip(menuBarPickers, Preferences.Metric.allCases).map { picker, metric in
+      let name = metric.rawValue.uppercased()
+      picker.addItems(withTitles: ukrainian ? ["Вимк.", "Значення", "Графік"] : ["Off", "Value", "Chart"])
+      picker.setAccessibilityLabel("\(menuBar): \(name)")
+      picker.target = self
+      picker.action = #selector(selectMenuBarMode)
+      let group = NSStackView(views: [NSTextField(labelWithString: name), picker])
+      group.spacing = 6
+      return group
+    })
+    menuBarRow.distribution = .equalSpacing
     for picker in [intervalPicker, periodPicker, dockPicker] {
       picker.widthAnchor.constraint(equalToConstant: 130).isActive = true
     }
 
     func label(_ text: String) -> NSTextField { NSTextField(labelWithString: text) }
-    let boxes = NSStackView(views: menuBarBoxes)
-    boxes.spacing = 12
     let content = SettingsSections.view([
       (ukrainian ? "Загальні" : "General", [(loginLabel, loginButton)]),
       ("Dock", [(label(inDock), showInDock), (label(dock), dockPicker)]),
-      (ukrainian ? "Рядок меню" : "Menu Bar", [(label(shown), boxes), (label(style), stylePicker)]),
+      (menuBar, [(nil, menuBarRow)]),
       (ukrainian ? "Історія" : "History", [(label(interval), intervalPicker), (label(period), periodPicker)]),
     ])
     window.contentView = content
@@ -367,21 +359,12 @@ final class StatusBarController: NSObject {
     present(aboutWindow.window)
   }
 
-  @objc private func toggleMenuBarMetric(_ sender: NSButton) {
-    guard let index = menuBarBoxes.firstIndex(of: sender) else { return }
-    // The last visible metric cannot be hidden.
-    if !preferences.setMetricVisible(Preferences.Metric.allCases[index], sender.state == .on) {
-      NSSound.beep()
-    }
-    refreshVisibilityChecks()
-  }
-
-  @objc private func selectStyle() {
-    let styles = Preferences.MenuBarStyle.allCases
-    guard styles.indices.contains(stylePicker.selectedSegment) else { return }
-    preferences.menuBarStyle = styles[stylePicker.selectedSegment]
-    statusView.update(style: preferences.menuBarStyle)
-    resizeStatusItem()
+  @objc private func selectMenuBarMode(_ sender: NSPopUpButton) {
+    guard let index = menuBarPickers.firstIndex(of: sender),
+          MenuBarMode.allCases.indices.contains(sender.indexOfSelectedItem) else { return }
+    preferences.setMenuBarMode(MenuBarMode.allCases[sender.indexOfSelectedItem],
+                               for: Preferences.Metric.allCases[index])
+    refreshMenuBar()
   }
 
   @objc private func selectInterval() {

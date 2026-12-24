@@ -5,7 +5,7 @@ import AppKit
 enum SettingsSections {
   static let width: CGFloat = 420
 
-  static func view(_ sections: [(title: String, rows: [(label: NSTextField, control: NSView)])]) -> NSStackView {
+  static func view(_ sections: [(title: String, rows: [(label: NSTextField?, control: NSView)])]) -> NSStackView {
     let stack = NSStackView()
     stack.orientation = .vertical
     stack.alignment = .leading
@@ -22,7 +22,8 @@ enum SettingsSections {
     return stack
   }
 
-  private static func box(_ rows: [(label: NSTextField, control: NSView)]) -> NSBox {
+  /// A row without a label gives its whole width to the control.
+  private static func box(_ rows: [(label: NSTextField?, control: NSView)]) -> NSBox {
     let list = NSStackView()
     list.orientation = .vertical
     list.spacing = 0
@@ -35,7 +36,7 @@ enum SettingsSections {
         line.widthAnchor.constraint(equalToConstant: width - 24).isActive = true
       }
       let line = NSView()
-      for view in [row.label, row.control] {
+      for view in [row.label, row.control].compactMap({ $0 }) {
         view.translatesAutoresizingMaskIntoConstraints = false
         line.addSubview(view)
         view.centerYAnchor.constraint(equalTo: line.centerYAnchor).isActive = true
@@ -44,10 +45,16 @@ enum SettingsSections {
       NSLayoutConstraint.activate([
         line.widthAnchor.constraint(equalToConstant: width),
         line.heightAnchor.constraint(equalToConstant: 36),
-        row.label.leadingAnchor.constraint(equalTo: line.leadingAnchor, constant: 12),
         row.control.trailingAnchor.constraint(equalTo: line.trailingAnchor, constant: -12),
-        row.control.leadingAnchor.constraint(greaterThanOrEqualTo: row.label.trailingAnchor, constant: 12),
       ])
+      if let label = row.label {
+        NSLayoutConstraint.activate([
+          label.leadingAnchor.constraint(equalTo: line.leadingAnchor, constant: 12),
+          row.control.leadingAnchor.constraint(greaterThanOrEqualTo: label.trailingAnchor, constant: 12),
+        ])
+      } else {
+        row.control.leadingAnchor.constraint(equalTo: line.leadingAnchor, constant: 12).isActive = true
+      }
     }
     let box = NSBox()
     box.boxType = .custom

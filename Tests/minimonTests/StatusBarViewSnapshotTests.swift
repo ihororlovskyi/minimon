@@ -6,7 +6,7 @@ import XCTest
 final class StatusBarViewSnapshotTests: XCTestCase {
   func test_snapshotComparisonRequiresExactSamplesAndSize() throws {
     let snapshot = Snapshot(cpu: 0.5, gpu: 0, ram: 0)
-    let bitmap = SnapshotHelpers.render(visibility: .allOn, snapshot: snapshot)
+    let bitmap = SnapshotHelpers.render(cells: .allValues, snapshot: snapshot)
     let original = try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
     let encodedAgain = try XCTUnwrap(bitmap.representation(using: .png, properties: [.interlaced: true]))
     XCTAssertTrue(SnapshotHelpers.samePixels(original, encodedAgain))
@@ -18,7 +18,7 @@ final class StatusBarViewSnapshotTests: XCTestCase {
     XCTAssertFalse(SnapshotHelpers.samePixels(original, changed))
 
     let narrow = SnapshotHelpers.render(
-      visibility: MetricVisibility(cpu: true, gpu: false, ram: false),
+      cells: MenuBarCells(cpu: .value, gpu: .off, ram: .off),
       snapshot: snapshot
     )
     let smaller = try XCTUnwrap(narrow.representation(using: .png, properties: [:]))
@@ -27,7 +27,7 @@ final class StatusBarViewSnapshotTests: XCTestCase {
 
   func test_cpuOnlyAt50() throws {
     try SnapshotHelpers.assertSnapshot(
-      visibility: MetricVisibility(cpu: true, gpu: false, ram: false),
+      cells: MenuBarCells(cpu: .value, gpu: .off, ram: .off),
       snapshot: Snapshot(cpu: 0.5, gpu: 0, ram: 0),
       named: "cpu-only-50"
     )
@@ -35,7 +35,7 @@ final class StatusBarViewSnapshotTests: XCTestCase {
 
   func test_gpuOnlyAt25() throws {
     try SnapshotHelpers.assertSnapshot(
-      visibility: MetricVisibility(cpu: false, gpu: true, ram: false),
+      cells: MenuBarCells(cpu: .off, gpu: .value, ram: .off),
       snapshot: Snapshot(cpu: 0, gpu: 0.25, ram: 0),
       named: "gpu-only-25"
     )
@@ -43,7 +43,7 @@ final class StatusBarViewSnapshotTests: XCTestCase {
 
   func test_cpuPlusGpu5And25() throws {
     try SnapshotHelpers.assertSnapshot(
-      visibility: MetricVisibility(cpu: true, gpu: true, ram: false),
+      cells: MenuBarCells(cpu: .value, gpu: .value, ram: .off),
       snapshot: Snapshot(cpu: 0.05, gpu: 0.25, ram: 0),
       named: "cpu-gpu-5-25"
     )
@@ -51,7 +51,7 @@ final class StatusBarViewSnapshotTests: XCTestCase {
 
   func test_threeCellsAt50_75_100() throws {
     try SnapshotHelpers.assertSnapshot(
-      visibility: .allOn,
+      cells: .allValues,
       snapshot: Snapshot(cpu: 0.5, gpu: 0.75, ram: 1.0),
       named: "all-50-75-100"
     )
@@ -59,109 +59,185 @@ final class StatusBarViewSnapshotTests: XCTestCase {
 
   func test_threeCellsAtZero() throws {
     try SnapshotHelpers.assertSnapshot(
-      visibility: .allOn,
+      cells: .allValues,
       snapshot: Snapshot(cpu: 0, gpu: 0, ram: 0),
       named: "all-zero"
     )
   }
 
-  func test_chartsFillEveryEdgeWithThinDividers() throws {
-    let sample = Snapshot(cpuUsage: CPUUsage(total: 1, system: 0), gpu: 1, ram: 1,
-                          memory: MemorySample(pressure: .critical))
-    let slots = Array(repeating: LoadHistory.Slot(pressure: .critical, cpuUsage: sample.cpuUsage, gpu: 1), count: 60)
+  /// Reads every combination back from the pixels: equal cells across the whole width,
+  /// charts from edge to edge, dividers, and rounding only at the outer corners.
+  func test_everyCombinationDrawsItsCellsInOrder() throws {
+    let full = LoadHistory.Slot(pressure: .critical, cpuUsage: CPUUsage(total: 1, system: 0), gpu: 1)
+    let slots = Array(repeating: full, count: 60)
+    XCTAssertEqual(MenuBarCells.combinations.count, 27)
     for scale in [1, 2] {
-      for (visibility, order) in [(MetricVisibility.allOn, ["cpu", "gpu", "ram"]),
-                                  (MetricVisibility(cpu: false, gpu: true, ram: true), ["gpu", "ram"])] {
-        let view = StatusBarView(frame: .zero)
-        view.update(visibility: visibility)
-        view.update(style: .charts)
-        view.update(slots: slots)
-        let width = Int(view.intrinsicContentSize.width)
-        XCTAssertEqual(width, order.count * 28)
-        view.frame = NSRect(x: 0, y: 0, width: width, height: 22)
-        let bitmap = try XCTUnwrap(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: width * scale,
-          pixelsHigh: 22 * scale, bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true,
-          isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
-        bitmap.size = view.bounds.size
-        NSGraphicsContext.saveGraphicsState()
-        NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: bitmap)
-        view.draw(view.bounds)
-        NSGraphicsContext.restoreGraphicsState()
-        for y in [0, 11 * scale, 22 * scale - 1] {
-          var seen: [String] = []
-          var dividers = 0
-          for x in 0..<bitmap.pixelsWide {
-            let c = try XCTUnwrap(bitmap.colorAt(x: x, y: y)?.usingColorSpace(.sRGB))
-            let (r, g, b) = (c.redComponent, c.greenComponent, c.blueComponent)
-            XCTAssertEqual(c.alphaComponent, 1, "\(x), \(y)")
-            XCTAssertGreaterThan(max(r, g, b), 0.3, "no margin at \(x), \(y) @\(scale)x")
-            if abs(r - g) < 0.02 && abs(g - b) < 0.02 { dividers += 1; continue }
-            let name = g > r && g > b ? "cpu" : (b > g && g > r ? "gpu" : "ram")
-            if seen.last != name { seen.append(name) }
+      for appearance in [NSAppearance.Name.aqua, .darkAqua] {
+        for cells in MenuBarCells.combinations where cells != .allOff {
+          let view = StatusBarView(frame: .zero)
+          view.update(cells: cells)
+          view.update(with: Snapshot(cpu: 0.5, gpu: 0.5, ram: 0.5))
+          view.update(slots: slots)
+          let bitmap = try draw(view, width: StatusBarView.span(for: cells), scale: scale, appearance: appearance)
+          let metrics = cells.visible
+          let hasChart = metrics.contains { cells[$0] == .chart }
+          let edges = (0...metrics.count).map {
+            Int((CGFloat(bitmap.pixelsWide) * CGFloat($0) / CGFloat(metrics.count)).rounded())
           }
-          XCTAssertEqual(seen, order)
-          XCTAssertEqual(dividers, order.count - 1)
+          let dividers = hasChart ? edges.dropFirst().dropLast().flatMap { edge -> Range<Int> in
+            let left = Int((CGFloat(edge) - 0.5 * CGFloat(scale)).rounded())
+            return left..<(left + scale)
+          } : []
+          for y in [0, bitmap.pixelsHigh - 1] {
+            for x in 0..<bitmap.pixelsWide {
+              let index = edges.dropFirst().firstIndex { x < $0 }! - 1
+              let color = try XCTUnwrap(bitmap.colorAt(x: x, y: y)?.usingColorSpace(.sRGB))
+              let (r, g, b) = (color.redComponent, color.greenComponent, color.blueComponent)
+              let place = "\(cells) \(x), \(y) @\(scale)x"
+              if dividers.contains(x) {
+                XCTAssertEqual(color.alphaComponent, 1, place)
+                XCTAssertEqual(r, b, accuracy: 0.02, place)
+              } else if cells[metrics[index]] != .chart {
+                // The text color is never opaque, and nothing else is drawn here.
+                XCTAssertLessThan(color.alphaComponent, 1, place)
+              } else if x == 0 || x == bitmap.pixelsWide - 1 {
+                XCTAssertLessThan(color.alphaComponent, 1, "outer corner \(place)")
+              } else if x >= 2 * scale, x < bitmap.pixelsWide - 2 * scale {
+                XCTAssertEqual(color.alphaComponent, 1, place)
+                let drawn: Preferences.Metric = g > r && g > b ? .cpu : (b > g && g > r ? .gpu : .ram)
+                XCTAssertEqual(drawn, metrics[index], place)
+              }
+            }
+          }
         }
       }
     }
   }
 
-  func test_statusWidthFollowsEveryStyleAndMetricChange() throws {
+  func test_widthDependsOnlyOnTheNumberOfVisibleCells() {
+    for cells in MenuBarCells.combinations {
+      let expected = [NSStatusItem.squareLength, 37, 74, 110][cells.visible.count]
+      XCTAssertEqual(StatusBarView.length(for: cells), expected, "\(cells)")
+    }
+  }
+
+  func test_offIconIsATemplateTileWithThreeCutOuts() throws {
+    let icon = StatusBarView.offIcon
+    XCTAssertTrue(icon.isTemplate)
+    XCTAssertEqual(icon.size, NSSize(width: 22, height: 22))
+    for scale in [1, 2] {
+      let bitmap = try render(22, scale: scale) { icon.draw(in: NSRect(x: 0, y: 0, width: 22, height: 22)) }
+      func alpha(_ x: Double, _ y: Double) -> CGFloat {
+        bitmap.colorAt(x: Int(x * Double(scale)), y: Int(y * Double(scale)))?.alphaComponent ?? -1
+      }
+      // Tile, margins and the bars between the charts.
+      for (x, y) in [(11.0, 1.0), (1.0, 11.0), (20.5, 11.0), (11.0, 20.5), (11.0, 8.5), (11.0, 14.5)] {
+        XCTAssertGreaterThan(alpha(x, y), 0.9, "\(x), \(y) @\(scale)x")
+      }
+      // The three charts, and the rounded lower corners of the last one.
+      for (x, y) in [(11.0, 7.0), (6.0, 12.0), (16.0, 12.0), (11.0, 17.0), (3.5, 16.0)] {
+        XCTAssertLessThan(alpha(x, y), 0.1, "\(x), \(y) @\(scale)x")
+      }
+      XCTAssertGreaterThan(alpha(3, 18.5), 0.5)
+      XCTAssertLessThan(alpha(0, 0), 0.1)
+
+      // The holes show what is behind the icon and never erase it.
+      let filled = try render(22, scale: scale) {
+        NSColor.white.setFill()
+        NSRect(x: 0, y: 0, width: 22, height: 22).fill()
+        icon.draw(in: NSRect(x: 0, y: 0, width: 22, height: 22))
+      }
+      let hole = try XCTUnwrap(filled.colorAt(x: 11 * scale, y: 17 * scale)?.usingColorSpace(.sRGB))
+      XCTAssertEqual(hole.alphaComponent, 1)
+      XCTAssertEqual(hole.redComponent, 1, accuracy: 0.01)
+    }
+  }
+
+  private func draw(_ view: StatusBarView, width: CGFloat, scale: Int,
+                    appearance: NSAppearance.Name) throws -> NSBitmapImageRep {
+    view.appearance = NSAppearance(named: appearance)
+    view.frame = NSRect(x: 0, y: 0, width: width, height: 22)
+    return try render(Int(width), scale: scale) {
+      view.appearance?.performAsCurrentDrawingAppearance { view.draw(view.bounds) }
+    }
+  }
+
+  private func render(_ width: Int, scale: Int, drawing: () -> Void) throws -> NSBitmapImageRep {
+    let bitmap = try XCTUnwrap(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: width * scale,
+      pixelsHigh: 22 * scale, bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+      colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
+    bitmap.size = NSSize(width: width, height: 22)
+    NSGraphicsContext.saveGraphicsState()
+    defer { NSGraphicsContext.restoreGraphicsState() }
+    NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: bitmap)
+    drawing()
+    return bitmap
+  }
+
+  func test_viewCoversTheMarginsBesideItsHostAfterEveryResize() {
+    let span = NSView(frame: NSRect(x: 0, y: 0, width: 126, height: 37))
+    let host = NSView(frame: NSRect(x: 8, y: 7.5, width: 110, height: 22))
+    span.addSubview(host)
+    let view = StatusBarView(frame: .zero)
+    view.pin(to: host, across: span)
+    for width: CGFloat in [110, 74, 37, 74, 110] {
+      span.setFrameSize(NSSize(width: width + 16, height: 37))
+      host.setFrameSize(NSSize(width: width, height: 22))
+      span.layoutSubtreeIfNeeded()
+      XCTAssertEqual(view.frame, NSRect(x: -8, y: 0, width: width + 16, height: 22), "\(width)")
+    }
+  }
+
+  func test_settingsChangeEveryMetricAloneAndAtOnce() throws {
     let suite = UUID().uuidString
     let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
     defer { defaults.removePersistentDomain(forName: suite) }
-    let prefs = Preferences(defaults: defaults)
-    XCTAssertTrue(prefs.setMetricVisible(.ram, true))
-    prefs.menuBarStyle = .charts
-    let controller = StatusBarController(preferences: prefs, locale: Locale(identifier: "en"),
+    let controller = StatusBarController(preferences: Preferences(defaults: defaults), locale: Locale(identifier: "en"),
                                          present: { _ in }) { _ in }
     let settings = try XCTUnwrap(controller.menu.item(withTitle: "Settings…"))
     controller.menu.performActionForItem(at: controller.menu.index(of: settings))
-    func choose(_ segment: Int) {
-      controller.stylePicker.selectedSegment = segment
-      XCTAssertTrue(controller.stylePicker.sendAction(controller.stylePicker.action, to: controller.stylePicker.target))
-    }
-    choose(0)
-    XCTAssertEqual(controller.statusWidth, StatusBarView.cellWidth * 3)
-    choose(1)
-    XCTAssertEqual(controller.statusWidth, 84, "three charts")
-    for (metric, width) in [(2, 56), (1, 28)] {
-      controller.menuBarBoxes[metric].performClick(nil)
-      XCTAssertEqual(controller.statusWidth, CGFloat(width))
-    }
-  }
-
-  func test_viewFollowsItsHostAfterEveryResize() {
-    let host = NSView(frame: NSRect(x: 0, y: 0, width: 110, height: 22))
-    let view = StatusBarView(frame: .zero)
-    view.pin(to: host)
-    for width: CGFloat in [110, 84, 28, 84, 110] {
-      host.setFrameSize(NSSize(width: width, height: 22))
-      host.layoutSubtreeIfNeeded()
-      XCTAssertEqual(view.frame, host.bounds, "\(width)")
-    }
-  }
-
-  func test_menuBarStylePersistsAndResizes() throws {
-    let suite = UUID().uuidString
-    let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-    defer { defaults.removePersistentDomain(forName: suite) }
-    let prefs = Preferences(defaults: defaults)
-    XCTAssertEqual(prefs.menuBarStyle, .values)
-    let controller = StatusBarController(preferences: prefs, locale: Locale(identifier: "en")) { _ in }
-    let settings = try XCTUnwrap(controller.menu.item(withTitle: "Settings…"))
-    controller.menu.performActionForItem(at: controller.menu.index(of: settings))
-    defer { controller.settingsWindow?.close() }
-    controller.stylePicker.selectedSegment = 1
-    XCTAssertTrue(controller.stylePicker.sendAction(controller.stylePicker.action, to: controller.stylePicker.target))
-    XCTAssertEqual(Preferences(defaults: defaults).menuBarStyle, .charts)
-    XCTAssertEqual(controller.statusView.intrinsicContentSize.width, 56)
+    XCTAssertEqual(controller.menuBarPickers.map(\.itemTitles), Array(repeating: ["Off", "Value", "Chart"], count: 3))
     controller.update(with: Snapshot(cpu: 0.5, gpu: 0.25, ram: 0.5))
     XCTAssertEqual(controller.statusView.slots.last?.cpu, 0.5)
-    // The last visible metric stays.
-    controller.menuBarBoxes[0].performClick(nil)
-    controller.menuBarBoxes[1].performClick(nil)
-    XCTAssertEqual(controller.menuBarBoxes.map(\.state), [.off, .on, .off])
-    XCTAssertEqual(prefs.metricVisibility, MetricVisibility(cpu: false, gpu: true, ram: false))
+
+    for cells in MenuBarCells.combinations {
+      for metric in Preferences.Metric.allCases {
+        var expected = controller.statusView.cells
+        expected[metric] = cells[metric]
+        controller.choose(cells[metric], for: metric)
+        XCTAssertEqual(controller.statusView.cells, expected)
+        XCTAssertEqual(controller.statusWidth, StatusBarView.length(for: expected))
+      }
+      let restarted = StatusBarController(preferences: Preferences(defaults: defaults),
+                                          locale: Locale(identifier: "en"), present: { _ in }) { _ in }
+      XCTAssertEqual(restarted.statusView.cells, cells)
+      XCTAssertEqual(restarted.statusWidth, StatusBarView.length(for: cells))
+    }
+  }
+
+  func test_menuBarRowFitsTheSettingsWindow() throws {
+    for language in ["en", "uk"] {
+      let suite = UUID().uuidString
+      let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+      defer { defaults.removePersistentDomain(forName: suite) }
+      let controller = StatusBarController(preferences: Preferences(defaults: defaults),
+                                           locale: Locale(identifier: language), present: { _ in }) { _ in }
+      let settings = try XCTUnwrap(controller.menu.items.first { $0.keyEquivalent == "," })
+      controller.menu.performActionForItem(at: controller.menu.index(of: settings))
+      let content = try XCTUnwrap(controller.settingsWindow?.contentView)
+      content.layoutSubtreeIfNeeded()
+      XCTAssertEqual(content.frame.width, SettingsSections.width + 40)
+      let frames = controller.menuBarPickers.map { $0.convert($0.bounds, to: content) }
+      XCTAssertEqual(Set(frames.map(\.width)).count, 1, "\(language) \(frames)")
+      XCTAssertEqual(Set(frames.map(\.midY)).count, 1)
+      for (picker, frame) in zip(controller.menuBarPickers, frames) {
+        XCTAssertGreaterThanOrEqual(frame.width, picker.intrinsicContentSize.width, language)
+        XCTAssertLessThanOrEqual(frame.maxX, content.frame.width - 20)
+      }
+      let groups = try XCTUnwrap(controller.menuBarPickers[0].superview?.superview as? NSStackView).arrangedSubviews
+      let gaps = zip(groups, groups.dropFirst()).map { $1.frame.minX - $0.frame.maxX }
+      XCTAssertEqual(gaps[0], gaps[1], accuracy: 1, language)
+      XCTAssertGreaterThanOrEqual(gaps[0], 8, language)
+    }
   }
 }
