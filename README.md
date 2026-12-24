@@ -1,12 +1,10 @@
-<img src="assets/AppIcon.svg" width="96" alt="MiniMon chip icon">
+<img src="assets/AppIcon.svg" width="96" alt="MiniMon icon with CPU, GPU and memory pressure charts">
 
 # MiniMon
 
 MiniMon shows CPU, GPU and RAM usage in the menu bar on Apple Silicon Macs running macOS 14 or later.
 
-## Install MiniMon
-
-### Homebrew (recommended)
+## Install
 
 ```sh
 brew tap ihororlovskyi/tap
@@ -14,12 +12,23 @@ brew trust --cask ihororlovskyi/tap/minimon
 brew install --cask ihororlovskyi/tap/minimon
 ```
 
-Keep using Homebrew for updates and removal:
+<details>
+<summary>Update</summary>
 
 ```sh
-brew upgrade --cask minimon
+brew update && brew upgrade --cask minimon
+```
+
+</details>
+
+<details>
+<summary>Uninstall</summary>
+
+```sh
 brew uninstall --cask minimon
 ```
+
+</details>
 
 ### Command-line installer (without Homebrew)
 
@@ -59,7 +68,11 @@ You can also download the ZIP from [GitHub Releases](https://github.com/ihororlo
 
 MiniMon is ad hoc signed and is not notarized. If macOS blocks the first launch, follow [Apple's instructions](https://support.apple.com/guide/mac-help/mh40616/mac) and approve it only if you trust the download.
 
-Choose **Check for Updates…** to compare your version with the latest stable GitHub release. MiniMon only checks when asked. If a newer version is available, you can open its release page. MiniMon never downloads or installs updates.
+### Check for updates
+
+Choose **Check for Updates…** to compare your version with the latest stable GitHub release. MiniMon only checks when asked. The result appears in the same window, and MiniMon never downloads or installs anything on its own.
+
+When a newer version exists, **View Release on GitHub** opens its page and **Run in Terminal** shows the update command for your copy: Homebrew or the command-line installer. If iTerm is your default terminal, the command is placed at its prompt without Return, and macOS asks once to let MiniMon control iTerm. With other terminals, use **Copy Command** and **Open Terminal**. You always start the command yourself. **About MiniMon** also shows the update found by the last check.
 
 ### Moving from SysBar
 
@@ -77,13 +90,13 @@ Open the menu for the recent history of system-wide CPU usage, GPU usage and mem
 - **CPU** shows total utilization across all cores, even when the menu bar hides CPU or the Dock shows RAM. Green represents User (including nice time) and red represents System. Both layers come from the same peak sample. The first reading needs two samples. Missing readings leave gaps.
 - **GPU** uses the utilization counter supplied by the graphics driver. A blue baseline indicates a measured zero. Missing counters show “Unavailable” in the menu and a dash in the menu bar.
 
-Click the CPU, GPU or RAM row to toggle its menu bar indicator. The rows and graphs stay visible regardless of the checkmarks. Choose an interval from 0.5 to 5 seconds.
+The menu rows only show readings. Under **Menu Bar** in Settings, choose which of CPU, GPU and RAM appear in the menu bar, at least one. **Menu Bar Style** switches between **Values**, the current percentages, and **Charts**, the same live history as in the menu drawn edge to edge for the chosen **Chart Period**. Choose an interval from 0.5 to 5 seconds under **History**.
 
 ## Show a live metric in the Dock
 
 Open **Settings…** from the MiniMon menu and enable **Show in Dock**. Choose **CPU**, **GPU** or **RAM** to display one graph, or **All** to stack the three graphs in one square. The Dock icon has no text. Read the exact percentage in the menu. A gray slashed circle indicates that the selected history has no available samples. With **All**, a graph without samples stays black. The Dock follows the refresh interval even when its metric is hidden in the menu bar.
 
-CPU stacks System (red) and User (green). GPU shows a cyan line with a shaded area. The RAM icon shows macOS memory pressure, with green, amber and red for Normal, Warning and Critical. On narrow tiles each pixel shows the highest pressure recorded in its interval. All Dock graphs follow **Chart Period**. A previous spike stays in the history even after the current reading returns to Normal.
+Thin lines divide the graphs. CPU stacks System (red) and User (green). GPU shows a cyan line with a shaded area. The RAM icon shows macOS memory pressure, with green, amber and red for Normal, Warning and Critical. On narrow tiles each pixel shows the highest pressure recorded in its interval. All Dock graphs follow **Chart Period**. A previous spike stays in the history even after the current reading returns to Normal.
 
 The Dock icon starts off. MiniMon remembers both the switch and the selected metric across launches.
 

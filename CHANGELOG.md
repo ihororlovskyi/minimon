@@ -6,6 +6,25 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.0.11] — not released yet
+
+### Added
+
+- Choose **Charts** as the Menu Bar Style to see live CPU, GPU and memory pressure history in the menu bar instead of percentages.
+- Check for Updates opens a window with the installed version, the result and the update command for Homebrew or the command-line installer. Run in Terminal places the command at the iTerm prompt without running it, or offers to copy it.
+- About shows the commit and date of the build, links to release notes and the issue tracker, and the update found by the last check.
+
+### Changed
+
+- A new app icon with CPU, GPU and memory pressure charts.
+- About MiniMon is the first menu row. The CPU, GPU and RAM rows only show readings. Choose what appears in the menu bar in Settings.
+- Settings are grouped into General, Dock, Menu Bar and History.
+- Thin lines divide the graphs when the Dock shows all of them.
+
+### Removed
+
+- The "Uses macOS system APIs" line in About.
+
 ## [0.0.10] — 2026-12-23
 
 ### Added
