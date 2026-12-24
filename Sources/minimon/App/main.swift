@@ -46,9 +46,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   }
 }
 
+let isHostingTests = ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
+
 MainActor.assumeIsolated {
   let app = NSApplication.shared
-  let delegate = AppDelegate()
+  // Unit tests are hosted by the app. Keep that host inert: no status item,
+  // sampler or preference writes next to the installed copy.
+  let delegate = isHostingTests ? nil : AppDelegate()
   app.delegate = delegate
   app.setActivationPolicy(.accessory)
   app.run()

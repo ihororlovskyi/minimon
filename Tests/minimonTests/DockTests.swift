@@ -172,15 +172,19 @@ final class DockTests: XCTestCase {
         for x in [0, pixels / 2, pixels - 1] {
           // Every row belongs to one chart, in order, with no black or blended row between them.
           var order: [String] = []
+          var dividers = 0
           for y in 0..<pixels {
             let c = try XCTUnwrap(tile.colorAt(x: x, y: y)?.usingColorSpace(.sRGB))
             let (r, g, b) = (c.redComponent, c.greenComponent, c.blueComponent)
             XCTAssertGreaterThan(max(r, g, b), 0.3, "\(size) pt @\(scale)x, row \(y)")
+            // One neutral pixel row divides neighbouring charts.
+            if abs(r - g) < 0.02 && abs(g - b) < 0.02 { dividers += 1; continue }
             let name = g > r && g > b ? "cpu" : (b > g && g > r ? "gpu" : "ram")
             if order.last != name { order.append(name) }
           }
           // System at zero may leave its line on the last CPU row.
           XCTAssertEqual(order, ["cpu", "gpu", "ram"], "\(size) pt @\(scale)x, column \(x)")
+          XCTAssertEqual(dividers, 2, "\(size) pt @\(scale)x, column \(x)")
         }
       }
     }

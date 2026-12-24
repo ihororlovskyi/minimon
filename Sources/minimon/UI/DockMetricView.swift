@@ -104,6 +104,10 @@ final class DockMetricView: NSView {
     for (index, reading) in readings.enumerated() {
       let band = NSRect(x: square.minX, y: edge(index + 1), width: square.width, height: edge(index) - edge(index + 1))
       HistoryChart.draw(reading.metric, slots: reading.history, in: band, pixel: pixel)
+      if index > 0 {
+        HistoryChart.separator.setFill()
+        NSRect(x: band.minX, y: band.maxY - pixel, width: band.width, height: pixel).fill()
+      }
     }
   }
 

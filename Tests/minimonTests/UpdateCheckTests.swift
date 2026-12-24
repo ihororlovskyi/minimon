@@ -9,70 +9,172 @@ final class UpdateCheckTests: XCTestCase {
   }
 
   func testNumericComparisonAndInvalidReleases() throws {
-    XCTAssertEqual(try StableRelease.newerTag(data: response("v0.0.10"), current: "0.0.9"), "v0.0.10")
-    XCTAssertEqual(try StableRelease.newerTag(data: response("1.0.0"), current: "0.12.99"), "1.0.0")
-    XCTAssertNil(try StableRelease.newerTag(data: response("v0.0.9"), current: "0.0.10"))
-    XCTAssertNil(try StableRelease.newerTag(data: response("v0.0.7"), current: "0.0.7"))
+    func compare(_ tag: String, _ current: String, rc: Bool = false) throws -> StableRelease.Comparison {
+      try StableRelease.compare(data: response(tag), current: current, isPrerelease: rc)
+    }
+    XCTAssertEqual(try compare("v0.0.10", "0.0.9"), .available("v0.0.10"))
+    XCTAssertEqual(try compare("1.0.0", "0.12.99"), .available("v1.0.0"))
+    XCTAssertEqual(try compare("v0.0.9", "0.0.10"), .ahead)
+    XCTAssertEqual(try compare("v0.0.7", "0.0.7"), .current)
+    // A release candidate is older than its own stable release, and newer than the one before.
+    XCTAssertEqual(try compare("v0.0.11", "0.0.11", rc: true), .available("v0.0.11"))
+    XCTAssertEqual(try compare("v0.0.10", "0.0.11", rc: true), .ahead)
     for data in [Data(), response("v1.0.0", draft: true), response("v1.0.0", prerelease: true),
                  response("v1.0.0-beta"), response("v1.0.0/other"), response("1..3")] {
-      XCTAssertThrowsError(try StableRelease.newerTag(data: data, current: "0.0.7"))
-    }
-    XCTAssertThrowsError(try StableRelease.newerTag(data: response("v1.0.0"), current: ""))
-  }
-
-  func testMenuIsManualAsynchronousAndRequiresSeparateOpenAction() async throws {
-    for uk in [false, true] {
-      let suite = UUID().uuidString
-      let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-      defer { defaults.removePersistentDomain(forName: suite) }
-      let newer = response("v0.0.10")
-      var results: [Data?] = [newer, newer, response("v0.0.7"), response("0.0.6"), nil, Data()]
-      var alerts: [NSAlert] = []
-      var opened: [URL] = []
-      let check = UpdateCheck(current: "0.0.7", fetch: {
-        await Task.yield()
-        guard let next = results.removeFirst() else { throw URLError(.timedOut) }
-        return next
-      }, present: { alert in
-        alerts.append(alert)
-        return alerts.count == 2 ? .alertSecondButtonReturn : .alertFirstButtonReturn
-      }, open: { opened.append($0) })
-      let controller = StatusBarController(preferences: Preferences(defaults: defaults),
-        locale: Locale(identifier: uk ? "uk_UA" : "en_US"), updateCheck: check) { _ in }
-      let menu = controller.menu
-      let title = uk ? "Перевірити наявність оновлень…" : "Check for Updates…"
-      let item = try XCTUnwrap(menu.item(withTitle: title))
-      let index = menu.index(of: item)
-      menu.update()
-      XCTAssertEqual(results.count, 6)
-      XCTAssertNil(check.task)
-      XCTAssertNil(item.submenu)
-      XCTAssertTrue(item.isEnabled)
-      for i in 0..<6 {
-        menu.performActionForItem(at: index)
-        let pending = try XCTUnwrap(check.task)
-        XCTAssertEqual(alerts.count, i)
-        XCTAssertFalse(check.validateMenuItem(item))
-        menu.performActionForItem(at: index)
-        await pending.value
-        XCTAssertEqual(results.count, 5 - i)
-        XCTAssertEqual(alerts.count, i + 1)
-        XCTAssertEqual(item.title, title)
-        XCTAssertTrue(check.validateMenuItem(item))
-        let alert = try XCTUnwrap(alerts.last)
-        XCTAssertEqual(alert.buttons.count, i < 2 ? 2 : 1)
-        if i < 2 {
-          XCTAssertEqual(alert.messageText, uk ? "Доступне оновлення MiniMon" : "MiniMon Update Available")
-          XCTAssertTrue(alert.informativeText.contains("v0.0.10"))
-          XCTAssertTrue(alert.informativeText.contains("0.0.7"))
-          XCTAssertEqual(alert.buttons.last?.title, uk ? "Відкрити реліз на GitHub" : "View Release on GitHub")
-        } else if i < 4 {
-          XCTAssertEqual(alert.messageText, uk ? "Версія MiniMon актуальна" : "MiniMon Is Up to Date")
-        } else {
-          XCTAssertEqual(alert.messageText, uk ? "Не вдалося перевірити оновлення" : "Unable to Check for Updates")
-        }
-        XCTAssertEqual(opened.map(\.absoluteString), i == 0 ? [] : ["https://github.com/ihororlovskyi/minimon/releases/tag/v0.0.10"])
+      XCTAssertThrowsError(try StableRelease.compare(data: data, current: "0.0.7")) {
+        XCTAssertEqual($0 as? UpdateFailure, .response)
       }
     }
+    XCTAssertThrowsError(try StableRelease.compare(data: response("v1.0.0"), current: "")) {
+      XCTAssertEqual($0 as? UpdateFailure, .version)
+    }
+  }
+
+  func testHTTPAnswersAreClassified() throws {
+    func failure(_ status: Int, url: URL = StableRelease.endpoint) -> UpdateFailure? {
+      let answer = HTTPURLResponse(url: url, statusCode: status, httpVersion: nil, headerFields: nil)!
+      do { try StableRelease.check(answer) } catch { return error as? UpdateFailure }
+      return nil
+    }
+    XCTAssertNil(failure(200))
+    XCTAssertEqual(failure(403), .limited)
+    XCTAssertEqual(failure(429), .limited)
+    XCTAssertEqual(failure(500), .response)
+    XCTAssertEqual(failure(200, url: URL(string: "https://example.com")!), .response)
+  }
+
+  func testInstallMethodAndItsCommand() {
+    func detect(_ path: String = "/Applications/MiniMon.app", _ present: Set<String> = []) -> UpdateMethod {
+      UpdateMethod.detect(bundlePath: path) { present.contains($0) }
+    }
+    XCTAssertEqual(detect("/Applications/MiniMon.app", ["/opt/homebrew/Caskroom/minimon"]), .homebrew)
+    XCTAssertEqual(detect("/Applications/MiniMon.app", ["/usr/local/Caskroom/minimon"]), .homebrew)
+    XCTAssertEqual(detect(), .installer)
+    XCTAssertEqual(detect("/Applications/MiniMon.app", ["/opt/homebrew/Caskroom/sysbar"]), .unknown)
+    XCTAssertEqual(detect("/Users/me/build/MiniMon.app", ["/opt/homebrew/Caskroom/minimon"]), .unknown)
+    XCTAssertEqual(UpdateMethod.homebrew.command, "brew update && brew upgrade --cask minimon")
+    XCTAssertTrue(UpdateMethod.installer.command?.hasSuffix("/main/install.sh | sh -s -- update") == true)
+    XCTAssertNil(UpdateMethod.unknown.command)
+    XCTAssertFalse([UpdateMethod.homebrew, .installer].contains { $0.command!.contains("\n") })
+    XCTAssertTrue(TerminalLauncher.script.contains("newline NO"))
+  }
+
+  func testOneWindowShowsEveryStateAndNeverRunsTheCommand() async throws {
+    var results: [Result<Data, UpdateFailure>] = [
+      .success(response("v0.0.12")), .success(response("v0.0.11")), .success(response("v0.0.10")),
+      .failure(.offline), .failure(.limited), .success(Data()),
+    ]
+    var opened: [URL] = [], prepared: [String] = [], copied: [String] = []
+    var presented: [NSWindow] = []
+    var terminals = 0, canPrepare = true, requests = 0
+    let check = UpdateCheck(info: ["CFBundleShortVersionString": "0.0.11"], fetch: {
+      requests += 1
+      await Task.yield()
+      return try results.removeFirst().get()
+    }, open: { opened.append($0) }, present: { presented.append($0) }, method: .homebrew,
+      prepare: { prepared.append($0); return canPrepare }, copy: { copied.append($0) },
+      openTerminalApp: { terminals += 1 }, icon: { NSImage(size: NSSize(width: 80, height: 80)) })
+    let item = check.item(ukrainian: false)
+    XCTAssertEqual(item.title, "Check for Updates…")
+    XCTAssertEqual(requests, 0, "no request without a click")
+
+    func checkNow() async {
+      _ = item.target?.perform(item.action, with: item)
+      XCTAssertEqual(check.state, .checking)
+      XCTAssertFalse(check.checkButton.isEnabled)
+      XCTAssertFalse(check.releaseButton.isEnabled)
+      XCTAssertEqual(check.status.stringValue, "Checking")
+      await check.task?.value
+      XCTAssertTrue(check.checkButton.isEnabled)
+    }
+
+    await checkNow()
+    XCTAssertEqual(check.availableTag, "v0.0.12")
+    XCTAssertEqual(check.status.stringValue, "Available")
+    XCTAssertEqual(check.version.stringValue, "Installed version: v0.0.11")
+    XCTAssertTrue(check.details.stringValue.hasPrefix("MiniMon v0.0.12 is ready to install."))
+    XCTAssertEqual(check.command.stringValue, "brew update && brew upgrade --cask minimon")
+    XCTAssertFalse(check.commandBox.isHidden)
+    let row = try XCTUnwrap(check.releaseButton.superview as? NSStackView)
+    XCTAssertEqual(row.arrangedSubviews.compactMap { ($0 as? NSButton)?.title },
+                   ["View Release on GitHub", "Check for Updates", "Run in Terminal"])
+    XCTAssertTrue([check.releaseButton, check.checkButton, check.runButton].allSatisfy { $0.keyEquivalent.isEmpty })
+    XCTAssertTrue(prepared.isEmpty)
+    check.releaseButton.performClick(nil)
+    XCTAssertEqual(opened.map(\.absoluteString), ["https://github.com/ihororlovskyi/minimon/releases/tag/v0.0.12"])
+    check.runButton.performClick(nil)
+    await check.task?.value
+    XCTAssertEqual(prepared, ["brew update && brew upgrade --cask minimon"])
+    XCTAssertTrue(check.copyRow.isHidden)
+    XCTAssertEqual(check.hint.stringValue, "The command is ready in the terminal. Press Return there to run it.")
+    canPrepare = false
+    check.runButton.performClick(nil)
+    await check.task?.value
+    XCTAssertFalse(check.copyRow.isHidden)
+    check.copyButton.performClick(nil)
+    check.terminalButton.performClick(nil)
+    XCTAssertEqual(copied, ["brew update && brew upgrade --cask minimon"])
+    XCTAssertEqual(terminals, 1)
+
+    let expected: [(UpdateCheck.State, String)] = [
+      (.current, "Up to date"), (.ahead, "Up to date"), (.failed(.offline), "Update Failed"),
+      (.failed(.limited), "Update Failed"), (.failed(.response), "Update Failed"),
+    ]
+    for (state, title) in expected {
+      await checkNow()
+      XCTAssertEqual(check.state, state)
+      XCTAssertEqual(check.status.stringValue, title)
+      XCTAssertFalse(check.details.stringValue.isEmpty)
+      XCTAssertNil(check.availableTag)
+      XCTAssertFalse(check.releaseButton.isEnabled)
+      XCTAssertFalse(check.runButton.isEnabled)
+      XCTAssertTrue(check.commandBox.isHidden)
+      XCTAssertTrue(check.copyRow.isHidden)
+      XCTAssertTrue(check.hint.isHidden)
+    }
+    XCTAssertEqual(requests, 6)
+    XCTAssertTrue(presented.allSatisfy { $0 === check.window })
+  }
+
+  func testUnknownInstallSuggestsNoCommand() async {
+    let check = UpdateCheck(info: ["CFBundleShortVersionString": "0.0.11", AboutInfo.prereleaseKey: "rc1"],
+      fetch: { self.response("v0.0.11") }, present: { _ in }, method: .unknown,
+      icon: { NSImage(size: NSSize(width: 80, height: 80)) })
+    check.check()
+    await check.task?.value
+    XCTAssertEqual(check.availableTag, "v0.0.11")
+    XCTAssertEqual(check.version.stringValue, "Installed version: v0.0.11-rc1")
+    XCTAssertTrue(check.releaseButton.isEnabled)
+    XCTAssertFalse(check.runButton.isEnabled)
+    XCTAssertTrue(check.commandBox.isHidden)
+    XCTAssertFalse(check.hint.isHidden)
+  }
+
+  func testAboutLineFollowsTheLastCheckAndOpensTheSameWindow() async throws {
+    let suite = UUID().uuidString
+    let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+    var answers = [response("v0.0.12"), response("v0.0.11")]
+    var presented = 0
+    let check = UpdateCheck(info: ["CFBundleShortVersionString": "0.0.11"],
+      fetch: { answers.removeFirst() }, present: { _ in presented += 1 }, method: .homebrew,
+      icon: { NSImage(size: NSSize(width: 80, height: 80)) })
+    let controller = StatusBarController(preferences: Preferences(defaults: defaults),
+      locale: Locale(identifier: "en_US"), updateCheck: check,
+      icon: { NSImage(size: NSSize(width: 96, height: 96)) }) { _ in }
+    controller.menu.performActionForItem(at: 0)
+    let about = controller.aboutWindow
+    defer { about.window.close() }
+    XCTAssertTrue(about.updateButton.isHidden)
+    check.check()
+    await check.task?.value
+    XCTAssertFalse(about.updateButton.isHidden)
+    XCTAssertEqual(about.updateButton.title, "Update available v0.0.12")
+    about.updateButton.performClick(nil)
+    XCTAssertEqual(presented, 1)
+    XCTAssertTrue(answers.count == 1, "opening the window from About requests nothing")
+    check.check()
+    await check.task?.value
+    XCTAssertTrue(about.updateButton.isHidden)
   }
 }

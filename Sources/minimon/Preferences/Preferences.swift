@@ -95,6 +95,16 @@ final class Preferences {
     return true
   }
 
+  /// What each visible metric draws in the menu bar.
+  enum MenuBarStyle: String, CaseIterable {
+    case values, charts
+  }
+
+  var menuBarStyle: MenuBarStyle {
+    get { defaults.string(forKey: "minimon.menuBarStyle").flatMap(MenuBarStyle.init(rawValue:)) ?? .values }
+    set { defaults.set(newValue.rawValue, forKey: "minimon.menuBarStyle") }
+  }
+
   var showInDock: Bool {
     get { defaults.bool(forKey: "minimon.showInDock") }
     set { defaults.set(newValue, forKey: "minimon.showInDock") }

@@ -64,23 +64,11 @@ enum MenuValueColumn {
   }
 }
 
-// Only CPU, GPU and RAM need a checkmark gutter. AppKit still owns the
-// underlying menu item, its state, keyboard navigation and accessibility.
+// Readings drawn over the native rows. AppKit still owns the menu item and its
+// accessibility.
 @MainActor
 class MenuReadingView: NSView {
-  var checked = false { didSet { needsDisplay = true } }
-  var highlighted = false { didSet { needsDisplay = true } }
-
   override func hitTest(_ point: NSPoint) -> NSView? { nil }
-
-  override func draw(_ dirtyRect: NSRect) {
-    guard checked else { return }
-    let mark = NSAttributedString(string: "✓", attributes: [
-      .font: NSFont.menuFont(ofSize: 13),
-      .foregroundColor: highlighted ? NSColor.selectedMenuItemTextColor : NSColor.labelColor,
-    ])
-    mark.draw(at: NSPoint(x: 10, y: floor(bounds.midY - mark.size().height / 2)))
-  }
 }
 
 @MainActor
@@ -104,9 +92,8 @@ final class SwapReadingView: MenuReadingView {
   }
 
   override func draw(_ dirtyRect: NSRect) {
-    super.draw(dirtyRect)
     // Swap has no graph, so its complete localized amount can extend left.
-    MenuValueColumn.draw(Self.displayValue(value), in: bounds, highlighted: highlighted, spansChart: true)
+    MenuValueColumn.draw(Self.displayValue(value), in: bounds, highlighted: false, spansChart: true)
   }
 }
 
@@ -134,7 +121,6 @@ final class UptimeReadingView: MenuReadingView {
   }
 
   override func draw(_ dirtyRect: NSRect) {
-    super.draw(dirtyRect)
     MenuValueColumn.draw(value, in: bounds, highlighted: false, spansChart: true)
   }
 }
@@ -162,8 +148,7 @@ final class MetricReadingView: MenuReadingView {
   }
 
   override func draw(_ dirtyRect: NSRect) {
-    super.draw(dirtyRect)
-    MenuValueColumn.draw(value, in: bounds, highlighted: highlighted, color: valueColor)
+    MenuValueColumn.draw(value, in: bounds, highlighted: false, color: valueColor)
     let scale = max(1, abs(NSGraphicsContext.current?.cgContext.ctm.a ?? 1))
     let chart = LoadHistoryView.chartRect(in: bounds, scale: scale)
     HistoryChart.draw(metric, slots: slots, in: chart, pixel: 1 / scale)

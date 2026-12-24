@@ -2,6 +2,9 @@ import AppKit
 
 @MainActor
 enum HistoryChart {
+  /// Divides adjacent charts, which all have a black background.
+  static let separator = NSColor(white: 0.4, alpha: 1)
+
   static func draw(_ metric: Preferences.Metric, slots: [LoadHistory.Slot], in chart: NSRect, pixel: CGFloat) {
     NSGraphicsContext.saveGraphicsState()
     defer { NSGraphicsContext.restoreGraphicsState() }

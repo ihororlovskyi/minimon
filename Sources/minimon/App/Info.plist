@@ -30,7 +30,7 @@
   <true/>
   <key>NSHumanReadableCopyright</key>
   <string>© 2026 Ihor Orlovskyi</string>
-  <key>MinimonBuildDate</key>
-  <string></string>
+  <key>NSAppleEventsUsageDescription</key>
+  <string>Run in Terminal places the update command at your terminal prompt. You start it with Return.</string>
 </dict>
 </plist>
