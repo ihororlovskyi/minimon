@@ -1,8 +1,27 @@
 #!/usr/bin/env sh
 set -e
 
-REQUESTED_VERSION="${1:?usage: build-release.sh <version>}"
+USAGE="usage: build-release.sh <version> [--rc <number>]"
+REQUESTED_VERSION="${1:?$USAGE}"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+
+# --rc builds a local release candidate into build/rc without packaging it.
+PRERELEASE=""
+if [ "$#" -gt 1 ]; then
+  if [ "$#" -ne 3 ] || [ "$2" != --rc ] || ! printf '%s\n' "$3" | grep -Eq '^[1-9][0-9]*$'; then
+    echo "$USAGE" >&2
+    exit 1
+  fi
+  PRERELEASE="rc$3"
+  # The stamped commit must describe what is built.
+  if [ -n "$(git -C "$ROOT" status --porcelain)" ]; then
+    echo "Commit or remove local changes before building a release candidate." >&2
+    exit 1
+  fi
+fi
+COMMIT=$(git -C "$ROOT" rev-parse --short=7 HEAD)
+# CFBundleVersion only has to grow. The commit time does, also across a squash.
+BUILD_NUMBER=$(git -C "$ROOT" log -1 --format=%ct)
 # The generated project gets its version from project.yml. A release tag
 # must match it rather than silently overriding both bundle versions.
 SETTINGS=$(xcodebuild -project "$ROOT/minimon.xcodeproj" -target minimon -configuration Release -showBuildSettings)
@@ -12,6 +31,9 @@ if ! printf '%s\n' "$VERSION" | grep -Eq '^0[.]0[.][1-9][0-9]*$' || [ "$REQUESTE
   exit 1
 fi
 BUILD_DIR="$ROOT/build"
+if [ -n "$PRERELEASE" ]; then
+  BUILD_DIR="$ROOT/build/rc"
+fi
 ARCHIVE="$BUILD_DIR/minimon.xcarchive"
 EXPORT_DIR="$BUILD_DIR/export"
 ZIP="$BUILD_DIR/minimon-$VERSION.zip"
@@ -38,12 +60,25 @@ xcodebuild \
 
 APP="$EXPORT_DIR/MiniMon.app"
 
-# Stamp the UTC build date before signing — editing Info.plist afterwards breaks
+# Stamp the build metadata before signing — editing Info.plist afterwards breaks
 # the signature.
-BUILD_DATE=$(date -u +%Y-%m-%d)
-/usr/libexec/PlistBuddy -c "Set :MinimonBuildDate $BUILD_DATE" "$APP/Contents/Info.plist"
+PLIST="$APP/Contents/Info.plist"
+/usr/libexec/PlistBuddy -c "Add :AppBuildDate string $(date -u +%Y-%m-%d)" "$PLIST"
+/usr/libexec/PlistBuddy -c "Add :AppCommit string $COMMIT" "$PLIST"
+/usr/libexec/PlistBuddy -c "Set :CFBundleVersion $BUILD_NUMBER" "$PLIST"
+if [ -n "$PRERELEASE" ]; then
+  /usr/libexec/PlistBuddy -c "Add :AppPrerelease string $PRERELEASE" "$PLIST"
+fi
 
 codesign --force --deep --sign - "$APP"
+
+if [ -n "$PRERELEASE" ]; then
+  mv "$APP" "$BUILD_DIR/MiniMon.app"
+  rm -rf "$ARCHIVE" "$EXPORT_DIR"
+  echo "VERSION=$VERSION-$PRERELEASE"
+  echo "APP=$BUILD_DIR/MiniMon.app"
+  exit 0
+fi
 
 ditto -c -k --keepParent "$APP" "$ZIP"
 SHA=$(shasum -a 256 "$ZIP" | awk '{print $1}')

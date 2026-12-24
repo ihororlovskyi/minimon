@@ -1,20 +1,26 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
   <title>MiniMon</title>
   <defs>
-    <linearGradient id="ceramic" x2="0" y2="1">
-      <stop stop-color="#fff"/>
-      <stop offset="1" stop-color="#d4d5d8"/>
-    </linearGradient>
-    <linearGradient id="silicon" x2="0" y2="1">
-      <stop stop-color="#393a3e"/>
-      <stop offset="1" stop-color="#101114"/>
-    </linearGradient>
+    <linearGradient id="tile" x2="0" y2="1"><stop stop-color="#1f2023"/><stop offset="1" stop-color="#08090a"/></linearGradient>
+    <linearGradient id="user" x2="0" y2="1"><stop stop-color="#1f8f2e"/><stop offset="1" stop-color="#14561c"/></linearGradient>
+    <linearGradient id="system" x2="0" y2="1"><stop stop-color="#b8352c"/><stop offset="1" stop-color="#7a2a20"/></linearGradient>
+    <linearGradient id="gpu" x2="0" y2="1"><stop stop-color="#1590cc"/><stop offset="1" stop-color="#024f78"/></linearGradient>
+    <linearGradient id="ram" x2="0" y2="1"><stop stop-color="#468a2c"/><stop offset="1" stop-color="#2a5e1c"/></linearGradient>
+    <filter id="shadow" x="-20%" y="-20%" width="140%" height="140%"><feGaussianBlur stdDeviation="16"/></filter>
   </defs>
-  <rect x="100" y="112" width="824" height="824" rx="186" fill="#000" opacity=".15"/>
-  <rect x="100" y="100" width="824" height="824" rx="186" fill="url(#ceramic)"/>
-  <path d="M380 203v618M512 203v618M644 203v618M203 380h618M203 512h618M203 644h618"
-        fill="none" stroke="#27282b" stroke-width="46" stroke-linecap="round"/>
-  <rect x="254" y="254" width="516" height="516" rx="88" fill="url(#silicon)"/>
-  <path d="M372 620l48-228 92 167 92-167 48 228"
-        fill="none" stroke="#fff" stroke-width="53" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect x="100" y="114" width="824" height="824" rx="185" fill="#000" opacity=".3" filter="url(#shadow)"/>
+  <rect x="100" y="100" width="824" height="824" rx="185" fill="url(#tile)"/>
+  <rect x="102" y="102" width="820" height="820" rx="183" fill="none" stroke="#fff" stroke-opacity=".14" stroke-width="4"/>
+  <path d="M 164 332 196 322 236 292 265 302 305 329 339 295 374 226 408 243 445 290 480 292 514 297 549 292 584 302 616 290 650 320 685 310 722 300 756 243 788 297 823 287 860 332 L 860 384 L 164 384 Z" fill="url(#user)"/>
+  <path d="M 164 332 196 322 236 292 265 302 305 329 339 295 374 226 408 243 445 290 480 292 514 297 549 292 584 302 616 290 650 320 685 310 722 300 756 243 788 297 823 287 860 332" fill="none" stroke="#3bea4b" stroke-width="23" stroke-linejoin="round"/>
+  <path d="M 164 369 196 359 236 342 265 349 305 364 339 354 374 307 408 337 445 347 480 354 514 362 549 357 616 354 650 364 685 357 722 337 756 327 788 354 823 349 860 366 L 860 384 L 164 384 Z" fill="url(#system)"/>
+  <path d="M 164 369 196 359 236 342 265 349 305 364 339 354 374 307 408 337 445 347 480 354 514 362 549 357 616 354 650 364 685 357 722 337 756 327 788 354 823 349 860 366" fill="none" stroke="#ff5047" stroke-width="19" stroke-linejoin="round"/>
+  <path d="M 164 445 199 468 233 448 268 463 302 436 337 426 371 440 408 438 443 448 477 445 512 539 544 529 581 554 616 519 650 495 687 485 722 436 756 445 791 470 825 468 860 519 L 860 648 L 164 648 Z" fill="url(#gpu)"/>
+  <path d="M 164 445 199 468 233 448 268 463 302 436 337 426 371 440 408 438 443 448 477 445 512 539 544 529 581 554 616 519 650 495 687 485 722 436 756 445 791 470 825 468 860 519" fill="none" stroke="#4fcfff" stroke-width="25" stroke-linejoin="round"/>
+  <path d="M 164 729 H 860 V 742 Q 860 838 764 838 H 260 Q 164 838 164 742 Z" fill="url(#ram)"/>
+  <rect x="164" y="729" width="696" height="25" fill="#86df45"/>
+  <rect x="497" y="697" width="156" height="141" fill="#876214"/>
+  <rect x="497" y="697" width="156" height="22" fill="#ffd93a"/>
+  <rect x="561" y="662" width="50" height="176" fill="#962a23"/>
+  <rect x="561" y="662" width="50" height="23" fill="#ff5047"/>
 </svg>
