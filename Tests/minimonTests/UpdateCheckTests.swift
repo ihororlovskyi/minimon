@@ -136,7 +136,7 @@ final class UpdateCheckTests: XCTestCase {
     XCTAssertTrue(presented.allSatisfy { $0 === check.window })
   }
 
-  func testCandidateOfTheSameNumberIsReinstalled() async {
+  func testOnlyOneTerminalIsPreparedAtATime() async {
     var prepared: [String] = []
     var finish: CheckedContinuation<Bool, Never>?
     let check = UpdateCheck(info: ["CFBundleShortVersionString": "0.0.11", AboutInfo.prereleaseKey: "rc1"],
@@ -147,9 +147,10 @@ final class UpdateCheckTests: XCTestCase {
       }, icon: { NSImage(size: NSSize(width: 80, height: 80)) })
     check.check()
     await check.task?.value
-    XCTAssertTrue(check.command.stringValue.hasSuffix("| sh -s -- install 0.0.11"))
+    XCTAssertEqual(check.command.stringValue, UpdateMethod.installer.command)
     check.runButton.performClick(nil)
-    while finish == nil { await Task.yield() }
+    for _ in 0..<1_000 where finish == nil { await Task.yield() }
+    XCTAssertNotNil(finish)
     // Opening the window again while the terminal is prepared must not offer a second one.
     check.show()
     XCTAssertFalse(check.runButton.isEnabled)
@@ -158,7 +159,6 @@ final class UpdateCheckTests: XCTestCase {
     await check.prepareTask?.value
     XCTAssertEqual(prepared, [check.command.stringValue])
     XCTAssertTrue(check.runButton.isEnabled)
-    XCTAssertEqual(UpdateMethod.installer.command(reinstalling: nil), UpdateMethod.installer.command)
   }
 
   func testUnknownInstallSuggestsNoCommand() async {

@@ -23,16 +23,11 @@ enum UpdateMethod: Equatable {
   }
 
   /// Built from constants only, on one line and without a trailing newline.
-  var command: String? { command(reinstalling: nil) }
-
-  /// `reinstalling` is this copy's own number when the stable release of a candidate is
-  /// due: `update` in install.sh compares numbers only and would keep the candidate.
-  func command(reinstalling version: String?) -> String? {
+  var command: String? {
     switch self {
     case .homebrew: return "brew update && brew upgrade --cask minimon"
     case .installer:
-      let action = version.map { "install \($0)" } ?? "update"
-      return "curl -fsSL https://raw.githubusercontent.com/ihororlovskyi/minimon/main/install.sh | sh -s -- \(action)"
+      return "curl -fsSL https://raw.githubusercontent.com/ihororlovskyi/minimon/main/install.sh | sh -s -- update"
     case .unknown: return nil
     }
   }

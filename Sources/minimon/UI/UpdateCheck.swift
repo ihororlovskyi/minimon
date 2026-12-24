@@ -164,15 +164,9 @@ final class UpdateCheck: NSObject {
     open(StatusBarController.repositoryURL.appendingPathComponent("releases/tag/\(tag)"))
   }
 
-  /// Built from this copy's metadata and constants, never from the response.
-  private var updateCommand: String? {
-    let current = info["CFBundleShortVersionString"] as? String ?? ""
-    return method.command(reinstalling: availableTag == "v" + current ? current : nil)
-  }
-
   /// Only places the command at the prompt. The user starts it with Return.
   @objc private func runInTerminal() {
-    guard prepareTask == nil, availableTag != nil, let command = updateCommand else { return }
+    guard prepareTask == nil, availableTag != nil, let command = method.command else { return }
     runButton.isEnabled = false
     prepareTask = Task {
       let prepared = await prepare(command)
@@ -195,7 +189,7 @@ final class UpdateCheck: NSObject {
   }
 
   @objc private func copyCommand() {
-    if let command = updateCommand { copy(command) }
+    if let command = method.command { copy(command) }
   }
 
   @objc private func openTerminal() { openTerminalApp() }
@@ -296,9 +290,9 @@ final class UpdateCheck: NSObject {
     checkButton.isEnabled = state != .checking
     releaseButton.isEnabled = release != nil
     // Reopening the window must not allow a second terminal while one is being prepared.
-    runButton.isEnabled = release != nil && updateCommand != nil && prepareTask == nil
-    command.stringValue = updateCommand ?? ""
-    commandBox.isHidden = release == nil || updateCommand == nil
+    runButton.isEnabled = release != nil && method.command != nil && prepareTask == nil
+    command.stringValue = method.command ?? ""
+    commandBox.isHidden = release == nil || method.command == nil
     if release == nil {
       copyRow.isHidden = true
       hint.stringValue = ""

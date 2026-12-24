@@ -187,6 +187,12 @@ rescue SystemCallError => error
   warn "Could not remove the temporary folder #{dir} (#{error.message}). Delete it by hand."
 end
 
+# A local release candidate carries the number of its stable release and is older than it.
+def candidate?
+  plist = File.join(APP, 'Contents/Info.plist')
+  Open3.capture3('/usr/bin/plutil', '-extract', 'AppPrerelease', 'raw', plist).last.success?
+end
+
 def installation
   version = bundle_version(APP)
   return unless version
@@ -235,7 +241,8 @@ def main
       return
     end
     version, url, digest = release(tmp, requested)
-    if !requested && current && (current.split('.').map(&:to_i) <=> version.split('.').map(&:to_i)) >= 0
+    order = current && (current.split('.').map(&:to_i) <=> version.split('.').map(&:to_i))
+    if !requested && current && (order > 0 || (order == 0 && !candidate?))
       # Finish a rename that failed during an earlier update.
       unless File.basename(APP) == NAME
         check_destination(original)
