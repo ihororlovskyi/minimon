@@ -74,7 +74,8 @@ final class UpdateCheck: NSObject {
   private let present: @MainActor (NSWindow) -> Void
   private let prepare: @MainActor (String) async -> Bool
   private let copy: @MainActor (String) -> Void
-  private let openTerminalApp: @MainActor () -> Void
+  private let openTerminalApp: @MainActor () -> String?
+  private let focusTerminal: @MainActor (String) -> Void
   private let icon: @MainActor () -> NSImage
   let method: UpdateMethod
   private(set) var state: State = .idle
@@ -82,7 +83,8 @@ final class UpdateCheck: NSObject {
   private(set) var prepareTask: Task<Void, Never>?
   // One terminal per command: cleared only by a new check.
   private var attemptedCommand: String?
-  private var commandIsReady = false
+  /// The terminal that already holds the command, or was opened to paste it into.
+  private var usedTerminal: String?
   private var ukrainian = false
   var onChange: (@MainActor () -> Void)?
 
@@ -105,7 +107,8 @@ final class UpdateCheck: NSObject {
          NSPasteboard.general.clearContents()
          NSPasteboard.general.setString($0, forType: .string)
        },
-       openTerminalApp: @escaping @MainActor () -> Void = { TerminalLauncher.open() },
+       openTerminalApp: @escaping @MainActor () -> String? = { TerminalLauncher.open() },
+       focusTerminal: @escaping @MainActor (String) -> Void = { TerminalLauncher.focus($0) },
        icon: @escaping @MainActor () -> NSImage = { NSApp.applicationIconImage }) {
     self.info = info
     self.fetch = fetch
@@ -115,6 +118,7 @@ final class UpdateCheck: NSObject {
     self.prepare = prepare
     self.copy = copy
     self.openTerminalApp = openTerminalApp
+    self.focusTerminal = focusTerminal
     self.icon = icon
   }
 
@@ -141,7 +145,7 @@ final class UpdateCheck: NSObject {
     guard state != .checking else { return }
     state = .checking
     attemptedCommand = nil
-    commandIsReady = false
+    usedTerminal = nil
     hint.stringValue = ""
     copyRow.isHidden = true
     render()
@@ -174,7 +178,7 @@ final class UpdateCheck: NSObject {
   @objc private func runInTerminal() {
     guard prepareTask == nil, availableTag != nil, let command = method.command else { return }
     if command == attemptedCommand {
-      if commandIsReady { openTerminalApp() }
+      if let usedTerminal { focusTerminal(usedTerminal) }
       return
     }
     attemptedCommand = command
@@ -182,7 +186,8 @@ final class UpdateCheck: NSObject {
     prepareTask = Task {
       let prepared = await prepare(command)
       prepareTask = nil
-      if attemptedCommand == command { commandIsReady = prepared }
+      // Only iTerm can be prefilled, whatever the default terminal is by the next click.
+      if prepared, attemptedCommand == command { usedTerminal = TerminalLauncher.iTerm }
       guard availableTag != nil else { return }
       runButton.isEnabled = true
       copyRow.isHidden = prepared
@@ -204,7 +209,9 @@ final class UpdateCheck: NSObject {
     if let command = method.command { copy(command) }
   }
 
-  @objc private func openTerminal() { openTerminalApp() }
+  @objc private func openTerminal() {
+    if let usedTerminal { focusTerminal(usedTerminal) } else { usedTerminal = openTerminalApp() }
+  }
 
   private func tr(_ english: String, _ uk: String) -> String { ukrainian ? uk : english }
 

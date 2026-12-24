@@ -4,7 +4,7 @@ import UniformTypeIdentifiers
 /// Puts a command at the prompt of the user's terminal and never runs it.
 @MainActor
 enum TerminalLauncher {
-  private static let iTerm = "com.googlecode.iterm2"
+  static let iTerm = "com.googlecode.iterm2"
 
   /// The app macOS opens shell scripts with, which is what terminals set as "default terminal".
   static var preferred: URL? {
@@ -25,7 +25,8 @@ enum TerminalLauncher {
 
   /// Returns false when the command could not be prepared, so the caller offers to copy it.
   static func prepare(_ command: String) async -> Bool {
-    guard !command.contains(where: \.isNewline),
+    // Tests must never drive the real terminal.
+    guard !isHostingTests, !command.contains(where: \.isNewline),
           let app = preferred, Bundle(url: app)?.bundleIdentifier == iTerm else { return false }
     return await withCheckedContinuation { continuation in
       let process = Process()
@@ -41,8 +42,16 @@ enum TerminalLauncher {
     }
   }
 
-  static func open() {
-    guard let app = preferred else { return }
+  /// Returns the bundle id of the terminal it asked macOS to open.
+  static func open() -> String? {
+    guard !isHostingTests, let app = preferred else { return nil }
     NSWorkspace.shared.openApplication(at: app, configuration: NSWorkspace.OpenConfiguration())
+    return Bundle(url: app)?.bundleIdentifier
+  }
+
+  /// Brings a running terminal forward. Never launches one or opens a window.
+  static func focus(_ identifier: String) {
+    guard !isHostingTests else { return }
+    NSRunningApplication.runningApplications(withBundleIdentifier: identifier).first?.activate()
   }
 }

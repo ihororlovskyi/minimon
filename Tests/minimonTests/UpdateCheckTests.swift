@@ -68,13 +68,15 @@ final class UpdateCheckTests: XCTestCase {
     var opened: [URL] = [], prepared: [String] = [], copied: [String] = []
     var presented: [NSWindow] = []
     var terminals = 0, canPrepare = true, requests = 0
+    var focused: [String] = []
     let check = UpdateCheck(info: ["CFBundleShortVersionString": "0.0.11"], fetch: {
       requests += 1
       await Task.yield()
       return try results.removeFirst().get()
     }, open: { opened.append($0) }, present: { presented.append($0) }, method: .homebrew,
       prepare: { prepared.append($0); return canPrepare }, copy: { copied.append($0) },
-      openTerminalApp: { terminals += 1 }, icon: { NSImage(size: NSSize(width: 80, height: 80)) })
+      openTerminalApp: { terminals += 1; return "test.terminal" }, focusTerminal: { focused.append($0) },
+      icon: { NSImage(size: NSSize(width: 80, height: 80)) })
     let item = check.item(ukrainian: false)
     XCTAssertEqual(item.title, "Check for Updates…")
     XCTAssertEqual(requests, 0, "no request without a click")
@@ -114,8 +116,9 @@ final class UpdateCheckTests: XCTestCase {
     check.runButton.performClick(nil)
     XCTAssertNil(check.prepareTask)
     XCTAssertEqual(prepared.count, 1)
-    XCTAssertEqual(terminals, 2)
-    terminals = 0
+    XCTAssertEqual(terminals, 0, "nothing is opened again")
+    XCTAssertEqual(focused, [TerminalLauncher.iTerm, TerminalLauncher.iTerm])
+    focused = []
 
     // A new check result may prepare again. A failed attempt is not repeated either.
     canPrepare = false
@@ -126,11 +129,17 @@ final class UpdateCheckTests: XCTestCase {
     XCTAssertNil(check.prepareTask)
     XCTAssertEqual(prepared.count, 2)
     XCTAssertEqual(terminals, 0)
+    XCTAssertEqual(focused, [])
     XCTAssertFalse(check.copyRow.isHidden)
     check.copyButton.performClick(nil)
+    // A double click on Open Terminal asks for one terminal, then only brings it forward.
     check.terminalButton.performClick(nil)
+    check.terminalButton.performClick(nil)
+    check.runButton.performClick(nil)
     XCTAssertEqual(copied, ["brew update && brew upgrade --cask minimon"])
     XCTAssertEqual(terminals, 1)
+    XCTAssertEqual(focused, ["test.terminal", "test.terminal"])
+    XCTAssertEqual(prepared.count, 2)
 
     let expected: [(UpdateCheck.State, String)] = [
       (.current, "Up to date"), (.ahead, "Up to date"), (.failed(.offline), "Update Failed"),

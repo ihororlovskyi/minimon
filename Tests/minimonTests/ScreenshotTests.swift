@@ -142,7 +142,8 @@ final class ScreenshotTests: XCTestCase {
     var answers: [Result<Data, UpdateFailure>] = []
     var canPrepare = true
     let check = UpdateCheck(info: info, fetch: { try answers.removeFirst().get() }, present: { _ in },
-      method: .homebrew, prepare: { _ in canPrepare }, icon: { icon })
+      method: .homebrew, prepare: { _ in canPrepare }, copy: { _ in }, openTerminalApp: { nil },
+      focusTerminal: { _ in }, icon: { icon })
     let controller = StatusBarController(preferences: preferences, locale: locale, updateCheck: check,
       info: info, icon: { icon }) { _ in }
     // Build the windows without showing them.
@@ -178,6 +179,7 @@ final class ScreenshotTests: XCTestCase {
     await check.task?.value
     try capture(check.window, appearance, "updates-prefilled-\(suffix)")
     canPrepare = false
+    try await run(.success(release("v0.0.12")), "available")
     check.runButton.performClick(nil)
     await check.task?.value
     try capture(check.window, appearance, "updates-copy-\(suffix)")
