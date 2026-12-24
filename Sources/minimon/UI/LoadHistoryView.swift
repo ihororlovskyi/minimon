@@ -64,11 +64,32 @@ enum MenuValueColumn {
   }
 }
 
-// Readings drawn over the native rows. AppKit still owns the menu item and its
-// accessibility.
+/// An informational menu row. AppKit grays the title of a disabled native item,
+/// so the row draws its own, at the inset of the native titles, and cannot be selected.
 @MainActor
 class MenuReadingView: NSView {
+  static let titleInset: CGFloat = 14
+  static let rowHeight: CGFloat = 22
+
+  var title = "" { didSet { needsDisplay = true } }
+
+  init() {
+    super.init(frame: NSRect(x: 0, y: 0, width: MenuValueColumn.minimumWidth, height: Self.rowHeight))
+    autoresizingMask = .width
+    setAccessibilityElement(true)
+    setAccessibilityRole(.staticText)
+  }
+
+  required init?(coder: NSCoder) { nil }
+
   override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+  override func draw(_ dirtyRect: NSRect) {
+    let text = NSAttributedString(string: title, attributes: [
+      .font: NSFont.menuFont(ofSize: 0), .foregroundColor: NSColor.labelColor,
+    ])
+    text.draw(at: NSPoint(x: Self.titleInset, y: floor(bounds.midY - text.size().height / 2)))
+  }
 }
 
 @MainActor
@@ -92,6 +113,7 @@ final class SwapReadingView: MenuReadingView {
   }
 
   override func draw(_ dirtyRect: NSRect) {
+    super.draw(dirtyRect)
     // Swap has no graph, so its complete localized amount can extend left.
     MenuValueColumn.draw(Self.displayValue(value), in: bounds, highlighted: false, spansChart: true)
   }
@@ -121,6 +143,7 @@ final class UptimeReadingView: MenuReadingView {
   }
 
   override func draw(_ dirtyRect: NSRect) {
+    super.draw(dirtyRect)
     MenuValueColumn.draw(value, in: bounds, highlighted: false, spansChart: true)
   }
 }
@@ -134,8 +157,7 @@ final class MetricReadingView: MenuReadingView {
 
   init(_ metric: Preferences.Metric) {
     self.metric = metric
-    super.init(frame: .zero)
-    setAccessibilityElement(false)
+    super.init()
   }
 
   required init?(coder: NSCoder) { nil }
@@ -148,6 +170,7 @@ final class MetricReadingView: MenuReadingView {
   }
 
   override func draw(_ dirtyRect: NSRect) {
+    super.draw(dirtyRect)
     MenuValueColumn.draw(value, in: bounds, highlighted: false, color: valueColor)
     let scale = max(1, abs(NSGraphicsContext.current?.cgContext.ctm.a ?? 1))
     let chart = LoadHistoryView.chartRect(in: bounds, scale: scale)

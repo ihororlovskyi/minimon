@@ -95,9 +95,8 @@ final class ScreenshotTests: XCTestCase {
     controller.gpuReading.update(value: controller.gpuReading.value, slots: history)
     controller.ramReading.update(value: controller.ramReading.value, slots: history)
     controller.uptimeReading.update("3h 5m")
-    let rows: [String: MenuReadingView] = ["CPU": controller.cpuReading, "GPU": controller.gpuReading,
-      "RAM": controller.ramReading, "Swap": controller.swapReading, "Uptime": controller.uptimeReading]
-    let items = controller.menu.items.filter { $0.view == nil }
+    // Leave out only the invisible sizing row.
+    let items = controller.menu.items.filter { !($0.view is LoadHistoryView) }
     let width = MenuValueColumn.minimumWidth
     let height = items.reduce(CGFloat(12)) { $0 + ($1.isSeparatorItem ? 11 : 22) }
     try save(NSSize(width: width, height: height), scale: 2, appearance: appearance, name: name) { rect in
@@ -113,8 +112,7 @@ final class ScreenshotTests: XCTestCase {
           continue
         }
         y -= 22
-        (item.title as NSString).draw(at: NSPoint(x: 14, y: y + 3), withAttributes: text)
-        if let reading = rows[item.title] {
+        if let reading = item.view as? MenuReadingView {
           reading.frame = NSRect(x: 0, y: 0, width: width, height: 22)
           NSGraphicsContext.saveGraphicsState()
           let shift = NSAffineTransform()
@@ -122,7 +120,9 @@ final class ScreenshotTests: XCTestCase {
           shift.concat()
           reading.draw(reading.bounds)
           NSGraphicsContext.restoreGraphicsState()
+          continue
         }
+        (item.title as NSString).draw(at: NSPoint(x: MenuReadingView.titleInset, y: y + 3), withAttributes: text)
         var trailing = item.keyEquivalent.isEmpty ? "" : "⌘" + item.keyEquivalent.uppercased()
         if item.title == "About MiniMon" { trailing = controller.versionLabel.stringValue }
         let dim: [NSAttributedString.Key: Any] = [.font: NSFont.menuFont(ofSize: 0), .foregroundColor: NSColor.tertiaryLabelColor]

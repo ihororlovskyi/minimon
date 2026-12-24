@@ -15,9 +15,9 @@ final class StatusBarController: NSObject {
   private let about = NSMenuItem()
   let versionLabel = AboutVersionLabel(labelWithString: "")
   private let swapItem = NSMenuItem(title: "Swap", action: nil, keyEquivalent: "")
-  let swapReading = SwapReadingView(frame: .zero)
+  let swapReading = SwapReadingView()
   private let uptimeItem = NSMenuItem()
-  let uptimeReading = UptimeReadingView(frame: .zero)
+  let uptimeReading = UptimeReadingView()
   private let intervals = [0.5, 1, 2, 5]
   let intervalPicker = NSPopUpButton()
   let periodPicker = NSPopUpButton()
@@ -130,17 +130,17 @@ final class StatusBarController: NSObject {
           case nil: state = "недоступно"
           }
           description = "Тиск на пам’ять: \(state). Графік показує найвищий рівень за кожні \(seconds) секунд протягом \(minutes) хвилин."
-          item.setAccessibilityLabel("RAM: зайнято \(reading.value). \(description)")
+          describe(item, reading, "RAM: зайнято \(reading.value). \(description)")
         } else {
           description = "Memory pressure: \(level?.label ?? "Unavailable"). Chart: highest pressure every \(seconds) seconds over \(minutes) minutes."
-          item.setAccessibilityLabel("RAM: \(reading.value) used. \(description)")
+          describe(item, reading, "RAM: \(reading.value) used. \(description)")
         }
-        item.toolTip = description
+        reading.toolTip = description
       } else {
         let history = ukrainian
           ? "Піки за кожні \(seconds) секунд протягом \(minutes) хвилин."
           : "Chart: \(seconds) second peaks over \(minutes) minutes."
-        item.setAccessibilityLabel("\(item.title): \(reading.value)\(split). \(history)")
+        describe(item, reading, "\(item.title): \(reading.value)\(split). \(history)")
       }
     }
   }
@@ -159,7 +159,7 @@ final class StatusBarController: NSObject {
 
   private func refreshSwapReading() {
     swapReading.update(bytes: latestSnapshot?.memory.swapBytes, unavailable: ukrainian ? "Недоступно" : "Unavailable")
-    swapItem.setAccessibilityLabel(ukrainian
+    describe(swapItem, swapReading, ukrainian
       ? "Використано Swap: \(swapReading.value)"
       : "Swap used: \(swapReading.value)")
   }
@@ -168,7 +168,13 @@ final class StatusBarController: NSObject {
     // This clock keeps running during sleep and ignores changes of the system time.
     let seconds = Double(clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW)) / 1_000_000_000
     uptimeReading.update(UptimeReadingView.format(seconds, locale: locale))
-    uptimeItem.setAccessibilityLabel("\(uptimeItem.title): \(uptimeReading.value)")
+    describe(uptimeItem, uptimeReading, "\(uptimeItem.title): \(uptimeReading.value)")
+  }
+
+  // VoiceOver reads the row's view. The item keeps the same name.
+  private func describe(_ item: NSMenuItem, _ reading: MenuReadingView, _ label: String) {
+    item.setAccessibilityLabel(label)
+    reading.setAccessibilityLabel(label)
   }
 
   func refreshIntervalChecks() {
@@ -235,11 +241,10 @@ final class StatusBarController: NSObject {
     about.setAccessibilityLabel([heading, AboutInfo.releasedLine(info: info, locale: locale)].compactMap { $0 }.joined(separator: ", "))
     menu.addItem(.separator())
 
-    for (item, _) in metricRows {
-      item.setAccessibilityLabel("\(item.title): Unavailable")
+    for (item, reading) in metricRows {
+      describe(item, reading, "\(item.title): Unavailable")
       menu.addItem(item)
     }
-    swapReading.setAccessibilityElement(false)
     refreshSwapReading()
     menu.addItem(swapItem)
     let history = NSMenuItem()
@@ -248,17 +253,14 @@ final class StatusBarController: NSObject {
     history.view = historyView
     menu.addItem(history)
     uptimeItem.title = ukrainian ? "Час роботи" : "Uptime"
-    uptimeItem.toolTip = ukrainian ? "Час від останнього перезавантаження, разом зі сном"
-                                   : "Time since the last restart, including sleep"
-    uptimeReading.setAccessibilityElement(false)
+    uptimeReading.toolTip = ukrainian ? "Час від останнього перезавантаження, разом зі сном"
+                                      : "Time since the last restart, including sleep"
     refreshUptime()
     menu.addItem(uptimeItem)
-    // Rows without an action are disabled. Keep their titles as readable as the values.
-    for (item, _) in readingRows {
-      item.attributedTitle = NSAttributedString(string: item.title, attributes: [
-        .font: NSFont.menuFont(ofSize: 0), .foregroundColor: NSColor.labelColor,
-      ])
-      item.indentationLevel = 1
+    for (item, reading) in readingRows {
+      reading.title = item.title
+      item.view = reading
+      item.isEnabled = false
     }
 
     menu.addItem(.separator())
@@ -467,6 +469,9 @@ extension StatusBarController: NSMenuDelegate {
     let values = metricRows.map { $0.1.value }
     let width = MenuValueColumn.width(for: values)
     if historyView.frame.width != width { historyView.setFrameSize(NSSize(width: width, height: 1)) }
+    for (_, reading) in readingRows where reading.frame.width < width {
+      reading.setFrameSize(NSSize(width: width, height: MenuReadingView.rowHeight))
+    }
   }
 
   func menuWillOpen(_ menu: NSMenu) {
@@ -481,14 +486,6 @@ extension StatusBarController: NSMenuDelegate {
   private func positionMenuReadings() {
     guard let window = historyView.window,
           let content = window.contentView else { return }
-    // Localized commands can make native rows wider than the sizing anchor.
-    // Align readings to the actual row edges, just like the About version.
-    for (item, reading) in readingRows {
-      let frame = content.convert(window.convertFromScreen(item.accessibilityFrame()), from: nil)
-      guard frame.intersects(content.bounds) else { continue }
-      reading.frame = frame
-      content.addSubview(reading)
-    }
     guard !versionLabel.stringValue.isEmpty else { return }
     let row = content.convert(window.convertFromScreen(about.accessibilityFrame()), from: nil)
     guard row.intersects(content.bounds) else { return }
@@ -505,7 +502,6 @@ extension StatusBarController: NSMenuDelegate {
 
   func menuDidClose(_ menu: NSMenu) {
     versionLabel.removeFromSuperview()
-    for (_, reading) in readingRows { reading.removeFromSuperview() }
   }
 }
 

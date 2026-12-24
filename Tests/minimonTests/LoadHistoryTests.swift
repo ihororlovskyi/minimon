@@ -315,7 +315,7 @@ final class HistoryMenuTests: XCTestCase {
     let item = try XCTUnwrap(menu.item(withTitle: "Swap"))
     XCTAssertEqual(menu.index(of: item), 5)
     menu.update()
-    XCTAssertNil(item.view)
+    XCTAssertTrue(item.view === controller.swapReading)
     XCTAssertNil(item.action)
     XCTAssertFalse(item.isEnabled)
     XCTAssertNil(controller.swapReading.hitTest(.zero))
@@ -394,12 +394,14 @@ final class HistoryMenuTests: XCTestCase {
     let readings = [controller.cpuReading, controller.gpuReading, controller.ramReading]
     for (item, reading) in zip(menu.items[2...4], readings) {
       XCTAssertEqual(menu.items.filter { $0.title == item.title }.count, 1)
-      XCTAssertNil(item.view)
+      XCTAssertTrue(item.view === reading)
       XCTAssertNil(item.action)
       XCTAssertFalse(item.isEnabled)
       XCTAssertEqual(item.state, .off)
-      XCTAssertEqual(item.attributedTitle?.attribute(.foregroundColor, at: 0, effectiveRange: nil) as? NSColor, .labelColor)
-      XCTAssertFalse(reading.isAccessibilityElement())
+      XCTAssertEqual(item.indentationLevel, 0)
+      XCTAssertEqual(reading.title, item.title)
+      XCTAssertEqual(reading.autoresizingMask, .width)
+      XCTAssertTrue(reading.isAccessibilityElement())
       reading.frame = NSRect(x: 0, y: 0, width: 372, height: 22)
       XCTAssertNil(reading.hitTest(NSPoint(x: 130, y: 10)))
       controller.update(with: Snapshot(cpu: 0.3, gpu: 0.3, ram: 0.3))
@@ -407,6 +409,46 @@ final class HistoryMenuTests: XCTestCase {
       controller.update(with: Snapshot(cpu: 0.6, gpu: 0.6, ram: 0.6))
       XCTAssertEqual(reading.value, "60%")
       XCTAssertTrue(item.accessibilityLabel()?.contains("60%") == true)
+      XCTAssertEqual(reading.accessibilityLabel(), item.accessibilityLabel())
+    }
+  }
+
+  /// The names must read as normal text at the inset of the native rows, in both appearances.
+  func testRowNamesAreDrawnInTheLabelColorAtTheNativeInset() throws {
+    for appearance in [NSAppearance.Name.aqua, .darkAqua] {
+      for scale in [1, 2] {
+        let rows: [MenuReadingView] = [MetricReadingView(.cpu), MetricReadingView(.gpu), MetricReadingView(.ram),
+                                       SwapReadingView(), UptimeReadingView()]
+        for (row, title) in zip(rows, ["CPU", "GPU", "RAM", "Swap", "Uptime"]) {
+          row.title = title
+          row.appearance = NSAppearance(named: appearance)
+          let bitmap = try XCTUnwrap(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 235 * scale,
+            pixelsHigh: 22 * scale, bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true,
+            isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
+          bitmap.size = row.bounds.size
+          NSGraphicsContext.saveGraphicsState()
+          NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: bitmap)
+          NSAppearance(named: appearance)!.performAsCurrentDrawingAppearance { row.draw(row.bounds) }
+          NSGraphicsContext.restoreGraphicsState()
+          var first: Int?
+          var strongest: NSColor?
+          // Only the name column, left of the chart and the value.
+          for x in 0..<(50 * scale) {
+            for y in 0..<bitmap.pixelsHigh {
+              guard let color = bitmap.colorAt(x: x, y: y), color.alphaComponent > 0.1 else { continue }
+              if first == nil { first = x }
+              if color.alphaComponent > (strongest?.alphaComponent ?? 0) { strongest = color }
+            }
+          }
+          XCTAssertEqual(CGFloat(try XCTUnwrap(first, title)) / CGFloat(scale), MenuReadingView.titleInset,
+                         accuracy: 1.5, title)
+          // labelColor is about 85% opaque; the disabled gray is 25% to 50%.
+          let ink = try XCTUnwrap(strongest?.usingColorSpace(.sRGB))
+          XCTAssertGreaterThan(ink.alphaComponent, 0.7, "\(title) \(appearance.rawValue) @\(scale)x")
+          if appearance == .darkAqua { XCTAssertGreaterThan(ink.redComponent, 0.8, title) }
+          else { XCTAssertLessThan(ink.redComponent, 0.2, title) }
+        }
+      }
     }
   }
 
@@ -535,7 +577,7 @@ final class HistoryMenuTests: XCTestCase {
       XCTAssertEqual(anchor.frame.width, 235)
       XCTAssertFalse(menu.showsStateColumn)
       for item in menu.items[2...5] {
-        XCTAssertEqual(item.indentationLevel, 1)
+        XCTAssertEqual(item.indentationLevel, 0)
         XCTAssertTrue(item.isAccessibilityElement())
       }
       for item in menu.items.dropFirst(9) where !item.isSeparatorItem {
