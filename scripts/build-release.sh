@@ -41,8 +41,14 @@ EXPORT_DIR="$BUILD_DIR/export"
 ZIP="$BUILD_DIR/minimon-$VERSION.zip"
 
 if [ -z "$PRERELEASE" ]; then
-  rm -rf "$BUILD_DIR"
+  # Move the previous outputs aside. Release candidates in build/ stay.
   mkdir -p "$BUILD_DIR"
+  OLD=$(mktemp -d "$BUILD_DIR/previous-release.XXXXXX")
+  for output in "$ARCHIVE" "$EXPORT_DIR" "$ZIP"; do
+    if [ -e "$output" ]; then
+      mv "$output" "$OLD/"
+    fi
+  done
 fi
 
 xcodebuild \

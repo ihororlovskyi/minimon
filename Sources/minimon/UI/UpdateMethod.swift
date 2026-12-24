@@ -16,10 +16,11 @@ enum UpdateMethod: Equatable {
     guard bundlePath == application else { return .unknown }
     // A GUI app cannot find a Homebrew with a custom prefix. install.sh can, and refuses
     // to touch such a copy with the brew command to use instead.
-    if caskrooms.contains(where: { exists($0 + "minimon") }) { return .homebrew }
-    // install.sh refuses receipts under the earlier names, so suggest nothing there.
-    let legacy = caskrooms.flatMap { [$0 + "sysbar", $0 + "chipbar"] }
-    return legacy.contains(where: exists) ? .unknown : .installer
+    // Homebrew counts a cask as installed by its metadata, not by the folder alone.
+    if caskrooms.contains(where: { exists($0 + "minimon/.metadata") }) { return .homebrew }
+    // install.sh refuses any of these folders, also a leftover one, so suggest nothing there.
+    let folders = caskrooms.flatMap { [$0 + "minimon", $0 + "sysbar", $0 + "chipbar"] }
+    return folders.contains(where: exists) ? .unknown : .installer
   }
 
   /// Built from constants only, on one line and without a trailing newline.

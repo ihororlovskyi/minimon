@@ -47,11 +47,14 @@ final class UpdateCheckTests: XCTestCase {
     func detect(_ path: String = "/Applications/MiniMon.app", _ present: Set<String> = []) -> UpdateMethod {
       UpdateMethod.detect(bundlePath: path) { present.contains($0) }
     }
-    XCTAssertEqual(detect("/Applications/MiniMon.app", ["/opt/homebrew/Caskroom/minimon"]), .homebrew)
-    XCTAssertEqual(detect("/Applications/MiniMon.app", ["/usr/local/Caskroom/minimon"]), .homebrew)
+    for room in ["/opt/homebrew/Caskroom/minimon", "/usr/local/Caskroom/minimon"] {
+      XCTAssertEqual(detect("/Applications/MiniMon.app", [room, room + "/.metadata"]), .homebrew)
+      // A leftover folder without a receipt: brew cannot upgrade and install.sh refuses.
+      XCTAssertEqual(detect("/Applications/MiniMon.app", [room]), .unknown)
+    }
     XCTAssertEqual(detect(), .installer)
     XCTAssertEqual(detect("/Applications/MiniMon.app", ["/opt/homebrew/Caskroom/sysbar"]), .unknown)
-    XCTAssertEqual(detect("/Users/me/build/MiniMon.app", ["/opt/homebrew/Caskroom/minimon"]), .unknown)
+    XCTAssertEqual(detect("/Users/me/build/MiniMon.app", ["/opt/homebrew/Caskroom/minimon/.metadata"]), .unknown)
     XCTAssertEqual(UpdateMethod.homebrew.command, "brew update && brew upgrade --cask minimon")
     XCTAssertTrue(UpdateMethod.installer.command?.hasSuffix("/main/install.sh | sh -s -- update") == true)
     XCTAssertNil(UpdateMethod.unknown.command)
@@ -192,7 +195,7 @@ final class UpdateCheckTests: XCTestCase {
     var latest = "v0.0.10"
     var prepared: [String] = []
     let method = UpdateMethod.detect(bundlePath: "/Applications/MiniMon.app") {
-      $0 == "/opt/homebrew/Caskroom/minimon"
+      $0 == "/opt/homebrew/Caskroom/minimon/.metadata"
     }
     let check = UpdateCheck(info: ["CFBundleShortVersionString": "0.0.11", AboutInfo.prereleaseKey: "rc1"],
       fetch: { self.response(latest) }, present: { _ in }, method: method,
