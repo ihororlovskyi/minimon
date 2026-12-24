@@ -79,6 +79,7 @@ final class UpdateCheck: NSObject {
   let method: UpdateMethod
   private(set) var state: State = .idle
   private(set) var task: Task<Void, Never>?
+  private(set) var prepareTask: Task<Void, Never>?
   private var ukrainian = false
   var onChange: (@MainActor () -> Void)?
 
@@ -163,13 +164,19 @@ final class UpdateCheck: NSObject {
     open(StatusBarController.repositoryURL.appendingPathComponent("releases/tag/\(tag)"))
   }
 
+  /// Built from this copy's metadata and constants, never from the response.
+  private var updateCommand: String? {
+    let current = info["CFBundleShortVersionString"] as? String ?? ""
+    return method.command(reinstalling: availableTag == "v" + current ? current : nil)
+  }
+
   /// Only places the command at the prompt. The user starts it with Return.
   @objc private func runInTerminal() {
-    guard availableTag != nil, let command = method.command else { return }
+    guard prepareTask == nil, availableTag != nil, let command = updateCommand else { return }
     runButton.isEnabled = false
-    task = Task {
+    prepareTask = Task {
       let prepared = await prepare(command)
-      task = nil
+      prepareTask = nil
       guard availableTag != nil else { return }
       runButton.isEnabled = true
       copyRow.isHidden = prepared
@@ -188,7 +195,7 @@ final class UpdateCheck: NSObject {
   }
 
   @objc private func copyCommand() {
-    if let command = method.command { copy(command) }
+    if let command = updateCommand { copy(command) }
   }
 
   @objc private func openTerminal() { openTerminalApp() }
@@ -288,9 +295,10 @@ final class UpdateCheck: NSObject {
     } ?? tr("The installed version is unavailable.", "Встановлена версія невідома.")
     checkButton.isEnabled = state != .checking
     releaseButton.isEnabled = release != nil
-    runButton.isEnabled = release != nil && method.command != nil
-    command.stringValue = method.command ?? ""
-    commandBox.isHidden = release == nil || method.command == nil
+    // Reopening the window must not allow a second terminal while one is being prepared.
+    runButton.isEnabled = release != nil && updateCommand != nil && prepareTask == nil
+    command.stringValue = updateCommand ?? ""
+    commandBox.isHidden = release == nil || updateCommand == nil
     if release == nil {
       copyRow.isHidden = true
       hint.stringValue = ""

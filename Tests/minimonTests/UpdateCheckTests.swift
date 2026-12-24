@@ -103,13 +103,13 @@ final class UpdateCheckTests: XCTestCase {
     check.releaseButton.performClick(nil)
     XCTAssertEqual(opened.map(\.absoluteString), ["https://github.com/ihororlovskyi/minimon/releases/tag/v0.0.12"])
     check.runButton.performClick(nil)
-    await check.task?.value
+    await check.prepareTask?.value
     XCTAssertEqual(prepared, ["brew update && brew upgrade --cask minimon"])
     XCTAssertTrue(check.copyRow.isHidden)
     XCTAssertEqual(check.hint.stringValue, "The command is ready in the terminal. Press Return there to run it.")
     canPrepare = false
     check.runButton.performClick(nil)
-    await check.task?.value
+    await check.prepareTask?.value
     XCTAssertFalse(check.copyRow.isHidden)
     check.copyButton.performClick(nil)
     check.terminalButton.performClick(nil)
@@ -134,6 +134,31 @@ final class UpdateCheckTests: XCTestCase {
     }
     XCTAssertEqual(requests, 6)
     XCTAssertTrue(presented.allSatisfy { $0 === check.window })
+  }
+
+  func testCandidateOfTheSameNumberIsReinstalled() async {
+    var prepared: [String] = []
+    var finish: CheckedContinuation<Bool, Never>?
+    let check = UpdateCheck(info: ["CFBundleShortVersionString": "0.0.11", AboutInfo.prereleaseKey: "rc1"],
+      fetch: { self.response("v0.0.11") }, present: { _ in }, method: .installer,
+      prepare: { command in
+        prepared.append(command)
+        return await withCheckedContinuation { finish = $0 }
+      }, icon: { NSImage(size: NSSize(width: 80, height: 80)) })
+    check.check()
+    await check.task?.value
+    XCTAssertTrue(check.command.stringValue.hasSuffix("| sh -s -- install 0.0.11"))
+    check.runButton.performClick(nil)
+    while finish == nil { await Task.yield() }
+    // Opening the window again while the terminal is prepared must not offer a second one.
+    check.show()
+    XCTAssertFalse(check.runButton.isEnabled)
+    check.runButton.performClick(nil)
+    finish?.resume(returning: true)
+    await check.prepareTask?.value
+    XCTAssertEqual(prepared, [check.command.stringValue])
+    XCTAssertTrue(check.runButton.isEnabled)
+    XCTAssertEqual(UpdateMethod.installer.command(reinstalling: nil), UpdateMethod.installer.command)
   }
 
   func testUnknownInstallSuggestsNoCommand() async {

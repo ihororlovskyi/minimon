@@ -32,30 +32,47 @@ brew uninstall --cask minimon
 
 ### Command-line installer (without Homebrew)
 
-Quit MiniMon first. Choose one command below. The script uses the system Ruby
-on macOS, needs write access to Applications and runs without sudo. Review
-[install.sh](install.sh) before running it.
+The script uses the system Ruby on macOS, needs write access to Applications and
+runs without sudo. Review [install.sh](install.sh) before running it. Quit
+MiniMon first.
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/ihororlovskyi/minimon/main/install.sh | sh -s -- install
+```
+
+<details>
+<summary>Update, a specific version and help</summary>
 
 ```sh
 installer=https://raw.githubusercontent.com/ihororlovskyi/minimon/main/install.sh
 
-curl -fsSL "$installer" | sh -s -- install
-curl -fsSL "$installer" | sh -s -- install 0.0.8
 curl -fsSL "$installer" | sh -s -- update
-curl -fsSL "$installer" | sh -s -- uninstall
+curl -fsSL "$installer" | sh -s -- install 0.0.8
 curl -fsSL "$installer" | sh -s -- --help
 ```
 
-If the download fails, the pipe runs nothing but still exits with 0. In your own
-scripts, save the file first: `curl -fsSLo install.sh "$installer" && sh install.sh`.
-
 With no arguments the script installs the latest stable release, unless the
-installed version is the same or newer. An exact
-version (with or without the leading v) can also downgrade. Update installs
-the latest stable version if missing or newer. Open MiniMon from Applications
-after installation. Uninstall removes only `/Applications/MiniMon.app` and
-keeps preferences and permissions. The installer refuses Homebrew receipts
-for MiniMon, SysBar and ChipBar.
+installed version is the same or newer. An exact version (with or without the
+leading v) can also downgrade. Update installs the latest stable version if
+missing or newer.
+
+</details>
+
+<details>
+<summary>Uninstall</summary>
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/ihororlovskyi/minimon/main/install.sh | sh -s -- uninstall
+```
+
+Removes only `/Applications/MiniMon.app` and keeps preferences and permissions.
+
+</details>
+
+If the download fails, the pipe runs nothing but still exits with 0. In your own
+scripts, save the file first. Open MiniMon from Applications after
+installation. The installer refuses Homebrew receipts for MiniMon, SysBar and
+ChipBar.
 
 The script checks the ZIP against the GitHub release asset SHA-256, verifies
 the staged bundle ID, version and code signature, then swaps it into place.

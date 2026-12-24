@@ -20,8 +20,8 @@ if [ "$#" -gt 1 ]; then
   fi
 fi
 COMMIT=$(git -C "$ROOT" rev-parse --short=7 HEAD)
-# CFBundleVersion only has to grow. The commit time does, also across a squash.
-BUILD_NUMBER=$(git -C "$ROOT" log -1 --format=%ct)
+# CFBundleVersion only has to grow, also between two candidates of one commit.
+BUILD_NUMBER=$(date -u +%s)
 # The generated project gets its version from project.yml. A release tag
 # must match it rather than silently overriding both bundle versions.
 SETTINGS=$(xcodebuild -project "$ROOT/minimon.xcodeproj" -target minimon -configuration Release -showBuildSettings)
