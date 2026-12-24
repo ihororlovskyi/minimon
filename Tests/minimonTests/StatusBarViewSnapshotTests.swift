@@ -77,7 +77,7 @@ final class StatusBarViewSnapshotTests: XCTestCase {
         view.update(style: .charts)
         view.update(slots: slots)
         let width = Int(view.intrinsicContentSize.width)
-        XCTAssertEqual(width, order.count * 48)
+        XCTAssertEqual(width, order.count * 28)
         view.frame = NSRect(x: 0, y: 0, width: width, height: 22)
         let bitmap = try XCTUnwrap(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: width * scale,
           pixelsHigh: 22 * scale, bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true,
@@ -106,6 +106,42 @@ final class StatusBarViewSnapshotTests: XCTestCase {
     }
   }
 
+  func test_statusWidthFollowsEveryStyleAndMetricChange() throws {
+    let suite = UUID().uuidString
+    let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let prefs = Preferences(defaults: defaults)
+    XCTAssertTrue(prefs.setMetricVisible(.ram, true))
+    prefs.menuBarStyle = .charts
+    let controller = StatusBarController(preferences: prefs, locale: Locale(identifier: "en"),
+                                         present: { _ in }) { _ in }
+    let settings = try XCTUnwrap(controller.menu.item(withTitle: "Settings…"))
+    controller.menu.performActionForItem(at: controller.menu.index(of: settings))
+    func choose(_ segment: Int) {
+      controller.stylePicker.selectedSegment = segment
+      XCTAssertTrue(controller.stylePicker.sendAction(controller.stylePicker.action, to: controller.stylePicker.target))
+    }
+    choose(0)
+    XCTAssertEqual(controller.statusWidth, StatusBarView.cellWidth * 3)
+    choose(1)
+    XCTAssertEqual(controller.statusWidth, 84, "three charts")
+    for (metric, width) in [(2, 56), (1, 28)] {
+      controller.menuBarBoxes[metric].performClick(nil)
+      XCTAssertEqual(controller.statusWidth, CGFloat(width))
+    }
+  }
+
+  func test_viewFollowsItsHostAfterEveryResize() {
+    let host = NSView(frame: NSRect(x: 0, y: 0, width: 110, height: 22))
+    let view = StatusBarView(frame: .zero)
+    view.pin(to: host)
+    for width: CGFloat in [110, 84, 28, 84, 110] {
+      host.setFrameSize(NSSize(width: width, height: 22))
+      host.layoutSubtreeIfNeeded()
+      XCTAssertEqual(view.frame, host.bounds, "\(width)")
+    }
+  }
+
   func test_menuBarStylePersistsAndResizes() throws {
     let suite = UUID().uuidString
     let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
@@ -119,7 +155,7 @@ final class StatusBarViewSnapshotTests: XCTestCase {
     controller.stylePicker.selectedSegment = 1
     XCTAssertTrue(controller.stylePicker.sendAction(controller.stylePicker.action, to: controller.stylePicker.target))
     XCTAssertEqual(Preferences(defaults: defaults).menuBarStyle, .charts)
-    XCTAssertEqual(controller.statusView.intrinsicContentSize.width, 96)
+    XCTAssertEqual(controller.statusView.intrinsicContentSize.width, 56)
     controller.update(with: Snapshot(cpu: 0.5, gpu: 0.25, ram: 0.5))
     XCTAssertEqual(controller.statusView.slots.last?.cpu, 0.5)
     // The last visible metric stays.

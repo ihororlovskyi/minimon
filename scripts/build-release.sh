@@ -32,14 +32,18 @@ if ! printf '%s\n' "$VERSION" | grep -Eq '^0[.]0[.][1-9][0-9]*$' || [ "$REQUESTE
 fi
 BUILD_DIR="$ROOT/build"
 if [ -n "$PRERELEASE" ]; then
-  BUILD_DIR="$ROOT/build/rc"
+  # A fresh folder per candidate, so a failed build leaves the previous one in place.
+  mkdir -p "$ROOT/build/rc"
+  BUILD_DIR=$(mktemp -d "$ROOT/build/rc-stage.XXXXXX")
 fi
 ARCHIVE="$BUILD_DIR/minimon.xcarchive"
 EXPORT_DIR="$BUILD_DIR/export"
 ZIP="$BUILD_DIR/minimon-$VERSION.zip"
 
-rm -rf "$BUILD_DIR"
-mkdir -p "$BUILD_DIR"
+if [ -z "$PRERELEASE" ]; then
+  rm -rf "$BUILD_DIR"
+  mkdir -p "$BUILD_DIR"
+fi
 
 xcodebuild \
   -project "$ROOT/minimon.xcodeproj" \
@@ -73,10 +77,13 @@ fi
 codesign --force --deep --sign - "$APP"
 
 if [ -n "$PRERELEASE" ]; then
-  mv "$APP" "$BUILD_DIR/MiniMon.app"
-  rm -rf "$ARCHIVE" "$EXPORT_DIR"
+  RC_APP="$ROOT/build/rc/MiniMon.app"
+  if [ -e "$RC_APP" ]; then
+    mv "$RC_APP" "$BUILD_DIR/previous-MiniMon.app"
+  fi
+  mv "$APP" "$RC_APP"
   echo "VERSION=$VERSION-$PRERELEASE"
-  echo "APP=$BUILD_DIR/MiniMon.app"
+  echo "APP=$RC_APP"
   exit 0
 fi
 

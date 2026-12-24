@@ -210,6 +210,34 @@ final class UpdateCheckTests: XCTestCase {
     XCTAssertEqual(prepared, ["brew update && brew upgrade --cask minimon"])
   }
 
+  func testAnOlderPreparationLeavesNothingOnANewerCheck() async {
+    var finish: CheckedContinuation<Bool, Never>?
+    var prepared = 0
+    let check = UpdateCheck(info: ["CFBundleShortVersionString": "0.0.11"], fetch: { self.response("v0.0.12") },
+      present: { _ in }, method: .homebrew, prepare: { _ in
+        prepared += 1
+        return await withCheckedContinuation { finish = $0 }
+      }, openTerminalApp: { XCTFail("no terminal was asked for"); return nil },
+      focusTerminal: { _ in XCTFail("nothing to focus") },
+      icon: { NSImage(size: NSSize(width: 80, height: 80)) })
+    for outcome in [false, true] {
+      finish = nil
+      check.check()
+      await check.task?.value
+      check.runButton.performClick(nil)
+      for _ in 0..<1_000 where finish == nil { await Task.yield() }
+      check.check()
+      await check.task?.value
+      XCTAssertFalse(check.runButton.isEnabled, "one preparation at a time")
+      finish?.resume(returning: outcome)
+      await check.prepareTask?.value
+      XCTAssertTrue(check.runButton.isEnabled)
+      XCTAssertTrue(check.hint.isHidden)
+      XCTAssertTrue(check.copyRow.isHidden)
+    }
+    XCTAssertEqual(prepared, 2)
+  }
+
   func testTerminalWithoutAnIdentifierIsOpenedOnce() async {
     var opens = 0
     let check = UpdateCheck(info: ["CFBundleShortVersionString": "0.0.11"], fetch: { self.response("v0.0.12") },

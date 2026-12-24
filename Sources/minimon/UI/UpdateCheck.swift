@@ -86,6 +86,7 @@ final class UpdateCheck: NSObject {
   /// The terminal that already holds the command, or was opened to paste it into.
   private var usedTerminal: String?
   private var openRequested = false
+  private var generation = 0
   private var ukrainian = false
   var onChange: (@MainActor () -> Void)?
 
@@ -145,6 +146,7 @@ final class UpdateCheck: NSObject {
   @objc func check() {
     guard state != .checking else { return }
     state = .checking
+    generation += 1
     attemptedCommand = nil
     usedTerminal = nil
     openRequested = false
@@ -185,13 +187,16 @@ final class UpdateCheck: NSObject {
     }
     attemptedCommand = command
     runButton.isEnabled = false
+    let started = generation
     prepareTask = Task {
       let prepared = await prepare(command)
       prepareTask = nil
-      // Only iTerm can be prefilled, whatever the default terminal is by the next click.
-      if prepared, attemptedCommand == command { usedTerminal = TerminalLauncher.iTerm }
       guard availableTag != nil else { return }
       runButton.isEnabled = true
+      // A newer check owns the window now: show nothing from the older preparation.
+      guard started == generation else { return }
+      // Only iTerm can be prefilled, whatever the default terminal is by the next click.
+      if prepared { usedTerminal = TerminalLauncher.iTerm }
       copyRow.isHidden = prepared
       var text = prepared
         ? tr("The command is ready in the terminal. Press Return there to run it.",

@@ -32,6 +32,7 @@ final class StatusBarController: NSObject {
   private let info: [String: Any]
   private let icon: @MainActor () -> NSImage
   private let open: @MainActor (URL) -> Void
+  private let present: @MainActor (NSWindow) -> Void
   private(set) lazy var aboutWindow = AboutWindow(
     info: info, locale: locale, icon: icon(), open: open,
     showUpdate: { [weak self] in self?.updateCheck.show() })
@@ -61,11 +62,16 @@ final class StatusBarController: NSObject {
        info: [String: Any] = Bundle.main.infoDictionary ?? [:],
        icon: @escaping @MainActor () -> NSImage = { NSApp.applicationIconImage },
        open: @escaping @MainActor (URL) -> Void = { NSWorkspace.shared.open($0) },
+       present: @escaping @MainActor (NSWindow) -> Void = {
+         NSApp.activate(ignoringOtherApps: true)
+         $0.makeKeyAndOrderFront(nil)
+       },
        displayDock: @escaping @MainActor ([DockReading]) -> Void = { DockMetricView.display($0) }) {
     self.updateCheck = updateCheck ?? UpdateCheck(info: info)
     self.info = info
     self.icon = icon
     self.open = open
+    self.present = present
     self.locale = locale
     self.ukrainian = locale.language.languageCode?.identifier == "uk"
     self.displayDock = displayDock
@@ -76,9 +82,7 @@ final class StatusBarController: NSObject {
     self.menu = NSMenu(title: "MiniMon")
     super.init()
 
-    statusItem?.button?.addSubview(statusView)
-    statusView.frame = statusItem?.button?.bounds ?? statusView.frame
-    statusView.autoresizingMask = [.width, .height]
+    if let button = statusItem?.button { statusView.pin(to: button) }
     statusView.update(visibility: preferences.metricVisibility)
     statusView.update(style: preferences.menuBarStyle)
     self.updateCheck.onChange = { [weak self] in
@@ -193,11 +197,15 @@ final class StatusBarController: NSObject {
     resizeStatusItem()
   }
 
+  /// The width last given to the status item.
+  private(set) var statusWidth: CGFloat = 0
+
   private func resizeStatusItem() {
-    let width = statusView.intrinsicContentSize.width
-    guard let statusItem, statusItem.length != width else { return }
-    statusItem.length = width
-    statusView.frame = statusItem.button?.bounds ?? NSRect(x: 0, y: 0, width: width, height: NSStatusBar.system.thickness)
+    // Assign always: a highlighted button or an open menu must not keep an old width.
+    statusWidth = statusView.intrinsicContentSize.width
+    statusItem?.length = statusWidth
+    statusItem?.button?.layoutSubtreeIfNeeded()
+    statusView.needsDisplay = true
   }
 
   func refreshLoginItemState() {
@@ -284,8 +292,7 @@ final class StatusBarController: NSObject {
     stylePicker.selectedSegment = Preferences.MenuBarStyle.allCases.firstIndex(of: preferences.menuBarStyle) ?? 0
     refreshDockControls()
     refreshLoginItemState()
-    NSApp.activate(ignoringOtherApps: true)
-    window.makeKeyAndOrderFront(nil)
+    present(window)
   }
 
   private func makeSettingsWindow() -> NSWindow {
@@ -357,8 +364,7 @@ final class StatusBarController: NSObject {
   @objc private func showAbout() {
     aboutShown = true
     aboutWindow.setAvailableUpdate(updateCheck.availableTag)
-    NSApp.activate(ignoringOtherApps: true)
-    aboutWindow.window.makeKeyAndOrderFront(nil)
+    present(aboutWindow.window)
   }
 
   @objc private func toggleMenuBarMetric(_ sender: NSButton) {

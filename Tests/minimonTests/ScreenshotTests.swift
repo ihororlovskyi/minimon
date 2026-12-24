@@ -145,18 +145,16 @@ final class ScreenshotTests: XCTestCase {
       method: .homebrew, prepare: { _ in canPrepare }, copy: { _ in }, openTerminalApp: { nil },
       focusTerminal: { _ in }, icon: { icon })
     let controller = StatusBarController(preferences: preferences, locale: locale, updateCheck: check,
-      info: info, icon: { icon }) { _ in }
+      info: info, icon: { icon }, present: { _ in }) { _ in }
     // Build the windows without showing them.
     _ = check.item(ukrainian: AboutInfo.isUkrainian(locale))
     controller.menu.performActionForItem(at: 0)
     let about = controller.aboutWindow
-    about.window.orderOut(nil)
     try capture(about.window, appearance, "about-\(suffix)")
 
     let settings = controller.menu.items.first { $0.keyEquivalent == "," }!
     controller.menu.performActionForItem(at: controller.menu.index(of: settings))
     let window = try XCTUnwrap(controller.settingsWindow)
-    window.orderOut(nil)
     try capture(window, appearance, "settings-\(suffix)")
 
     func run(_ answer: Result<Data, UpdateFailure>, _ name: String) async throws {

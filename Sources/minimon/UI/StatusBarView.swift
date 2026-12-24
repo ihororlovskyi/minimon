@@ -4,7 +4,8 @@ import AppKit
 final class StatusBarView: NSView {
   static let cellWidth: CGFloat = 110.0 / 3.0
   static let preferredWidth: CGFloat = cellWidth * 3
-  static let chartWidth: CGFloat = 48
+  // Three charts stay narrow enough to fit beside the notch.
+  static let chartWidth: CGFloat = 28
   static let minimumWidth: CGFloat = 8
 
   private var snapshot = Snapshot(cpuUsage: nil, gpu: nil, ram: nil)
@@ -32,6 +33,23 @@ final class StatusBarView: NSView {
   func update(slots: [LoadHistory.Slot]) {
     self.slots = slots
     if style == .charts { needsDisplay = true }
+  }
+
+  /// Constraints follow the host at any later size; a copied frame can go stale.
+  func pin(to host: NSView) {
+    translatesAutoresizingMaskIntoConstraints = false
+    // The host decides the size. The intrinsic width must never hold an old one.
+    for axis in [NSLayoutConstraint.Orientation.horizontal, .vertical] {
+      setContentCompressionResistancePriority(.init(1), for: axis)
+      setContentHuggingPriority(.init(1), for: axis)
+    }
+    host.addSubview(self)
+    NSLayoutConstraint.activate([
+      leadingAnchor.constraint(equalTo: host.leadingAnchor),
+      trailingAnchor.constraint(equalTo: host.trailingAnchor),
+      topAnchor.constraint(equalTo: host.topAnchor),
+      bottomAnchor.constraint(equalTo: host.bottomAnchor),
+    ])
   }
 
   func update(with snapshot: Snapshot) {
