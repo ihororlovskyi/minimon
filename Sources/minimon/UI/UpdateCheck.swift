@@ -80,6 +80,9 @@ final class UpdateCheck: NSObject {
   private(set) var state: State = .idle
   private(set) var task: Task<Void, Never>?
   private(set) var prepareTask: Task<Void, Never>?
+  // One terminal per command: cleared only by a new check.
+  private var attemptedCommand: String?
+  private var commandIsReady = false
   private var ukrainian = false
   var onChange: (@MainActor () -> Void)?
 
@@ -137,6 +140,8 @@ final class UpdateCheck: NSObject {
   @objc func check() {
     guard state != .checking else { return }
     state = .checking
+    attemptedCommand = nil
+    commandIsReady = false
     hint.stringValue = ""
     copyRow.isHidden = true
     render()
@@ -165,12 +170,19 @@ final class UpdateCheck: NSObject {
   }
 
   /// Only places the command at the prompt. The user starts it with Return.
+  /// A repeated click brings that terminal forward, or changes nothing after a fallback.
   @objc private func runInTerminal() {
     guard prepareTask == nil, availableTag != nil, let command = method.command else { return }
+    if command == attemptedCommand {
+      if commandIsReady { openTerminalApp() }
+      return
+    }
+    attemptedCommand = command
     runButton.isEnabled = false
     prepareTask = Task {
       let prepared = await prepare(command)
       prepareTask = nil
+      if attemptedCommand == command { commandIsReady = prepared }
       guard availableTag != nil else { return }
       runButton.isEnabled = true
       copyRow.isHidden = prepared

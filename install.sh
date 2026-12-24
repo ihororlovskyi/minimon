@@ -15,8 +15,9 @@ require 'tmpdir'
 USAGE = <<~HELP
   Usage: sh install.sh [install [VERSION] | update | uninstall | --help]
     install           Install latest if missing or newer (default).
+                      It also replaces a release candidate of the same number.
     install v0.0.8    Install that exact version (also accepts 0.0.8).
-    update            Install latest if missing or newer.
+    update            Same as install without a version.
     uninstall         Remove only MiniMon.app. Keep settings and permissions.
 
   Quit MiniMon first. Open it from Applications after installing.

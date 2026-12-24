@@ -61,7 +61,8 @@ final class UpdateCheckTests: XCTestCase {
 
   func testOneWindowShowsEveryStateAndNeverRunsTheCommand() async throws {
     var results: [Result<Data, UpdateFailure>] = [
-      .success(response("v0.0.12")), .success(response("v0.0.11")), .success(response("v0.0.10")),
+      .success(response("v0.0.12")), .success(response("v0.0.12")),
+      .success(response("v0.0.11")), .success(response("v0.0.10")),
       .failure(.offline), .failure(.limited), .success(Data()),
     ]
     var opened: [URL] = [], prepared: [String] = [], copied: [String] = []
@@ -107,9 +108,24 @@ final class UpdateCheckTests: XCTestCase {
     XCTAssertEqual(prepared, ["brew update && brew upgrade --cask minimon"])
     XCTAssertTrue(check.copyRow.isHidden)
     XCTAssertEqual(check.hint.stringValue, "The command is ready in the terminal. Press Return there to run it.")
+    // Clicking again only brings that terminal forward, also after reopening the window.
+    check.runButton.performClick(nil)
+    check.show()
+    check.runButton.performClick(nil)
+    XCTAssertNil(check.prepareTask)
+    XCTAssertEqual(prepared.count, 1)
+    XCTAssertEqual(terminals, 2)
+    terminals = 0
+
+    // A new check result may prepare again. A failed attempt is not repeated either.
     canPrepare = false
+    await checkNow()
     check.runButton.performClick(nil)
     await check.prepareTask?.value
+    check.runButton.performClick(nil)
+    XCTAssertNil(check.prepareTask)
+    XCTAssertEqual(prepared.count, 2)
+    XCTAssertEqual(terminals, 0)
     XCTAssertFalse(check.copyRow.isHidden)
     check.copyButton.performClick(nil)
     check.terminalButton.performClick(nil)
@@ -132,7 +148,7 @@ final class UpdateCheckTests: XCTestCase {
       XCTAssertTrue(check.copyRow.isHidden)
       XCTAssertTrue(check.hint.isHidden)
     }
-    XCTAssertEqual(requests, 6)
+    XCTAssertEqual(requests, 7)
     XCTAssertTrue(presented.allSatisfy { $0 === check.window })
   }
 
@@ -155,10 +171,34 @@ final class UpdateCheckTests: XCTestCase {
     check.show()
     XCTAssertFalse(check.runButton.isEnabled)
     check.runButton.performClick(nil)
+    check.runButton.performClick(nil)
     finish?.resume(returning: true)
     await check.prepareTask?.value
     XCTAssertEqual(prepared, [check.command.stringValue])
     XCTAssertTrue(check.runButton.isEnabled)
+  }
+
+  /// The way from an installed candidate to the next stable release, on mock data.
+  func testCandidateSeesAndTakesTheNextStable() async {
+    var latest = "v0.0.10"
+    var prepared: [String] = []
+    let method = UpdateMethod.detect(bundlePath: "/Applications/MiniMon.app") {
+      $0 == "/opt/homebrew/Caskroom/minimon"
+    }
+    let check = UpdateCheck(info: ["CFBundleShortVersionString": "0.0.11", AboutInfo.prereleaseKey: "rc1"],
+      fetch: { self.response(latest) }, present: { _ in }, method: method,
+      prepare: { prepared.append($0); return true }, icon: { NSImage(size: NSSize(width: 80, height: 80)) })
+    check.check()
+    await check.task?.value
+    XCTAssertEqual(check.state, .ahead)
+    XCTAssertFalse(check.runButton.isEnabled)
+    latest = "v0.0.11"
+    check.check()
+    await check.task?.value
+    XCTAssertEqual(check.availableTag, "v0.0.11")
+    check.runButton.performClick(nil)
+    await check.prepareTask?.value
+    XCTAssertEqual(prepared, ["brew update && brew upgrade --cask minimon"])
   }
 
   func testUnknownInstallSuggestsNoCommand() async {

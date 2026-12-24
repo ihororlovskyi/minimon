@@ -51,10 +51,10 @@ curl -fsSL "$installer" | sh -s -- install 0.0.8
 curl -fsSL "$installer" | sh -s -- --help
 ```
 
-With no arguments the script installs the latest stable release, unless the
-installed version is the same or newer. An exact version (with or without the
-leading v) can also downgrade. Update installs the latest stable version if
-missing or newer, and also over a release candidate of the same number.
+With no arguments, `install` and `update` install the latest stable release if
+MiniMon is missing or older. A release candidate counts as older than the stable
+release of the same number and is replaced. An exact version (with or without
+the leading v) can also downgrade.
 
 </details>
 
@@ -89,7 +89,7 @@ MiniMon is ad hoc signed and is not notarized. If macOS blocks the first launch,
 
 Choose **Check for Updates…** to compare your version with the latest stable GitHub release. MiniMon only checks when asked. The result appears in the same window, and MiniMon never downloads or installs anything on its own.
 
-When a newer version exists, **View Release on GitHub** opens its page and **Run in Terminal** shows the update command for your copy: Homebrew or the command-line installer. If iTerm is your default terminal, the command is placed at its prompt without Return, and macOS asks once to let MiniMon control iTerm. With other terminals, use **Copy Command** and **Open Terminal**. You always start the command yourself. **About MiniMon** also shows the update found by the last check.
+When a newer version exists, **View Release on GitHub** opens its page and **Run in Terminal** shows the update command for your copy: Homebrew or the command-line installer. If iTerm is your default terminal, the command is placed at its prompt without Return, and macOS asks once to let MiniMon control iTerm. With other terminals, use **Copy Command** and **Open Terminal**. Clicking **Run in Terminal** again brings that terminal forward and does not prepare the command twice until you check again. You always start the command yourself. **About MiniMon** also shows the update found by the last check.
 
 ### Moving from SysBar
 
