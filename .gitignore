@@ -1,5 +1,6 @@
 Thumbs.db
 .DS_Store
+*.local*
 
 /examples/
 
@@ -8,8 +9,6 @@ Thumbs.db
 /.agents/
 /.claude/
 skills-lock.json
-AGENTS.md
-CLAUDE.md
 
 # Xcode
 build/
