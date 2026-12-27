@@ -16,7 +16,7 @@ final class LoadHistoryView: NSView {
   }
 
   // The native title column includes the widest chart label (RAM).
-  static let titleEnd: CGFloat = 53.5
+  static let titleEnd: CGFloat = 63.5
   static let gutter: CGFloat = 8
   static let chartStart = titleEnd + gutter
   static let segmentPitch: CGFloat = 2
@@ -33,9 +33,14 @@ final class LoadHistoryView: NSView {
 enum MenuValueColumn {
   static let font = NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .regular)
 
-  static let minimumWidth: CGFloat = 235
+  static let minimumWidth: CGFloat = 258
+  /// NSMenu adds the checkmark column to the width a row asks for, then stretches the row over it.
+  static let checkmarkColumn: CGFloat = 10
   static let start = LoadHistoryView.chartEnd + 1
-  static let trailingInset: CGFloat = 13
+  /// The submenu arrows end where the version and the shortcuts end.
+  static let arrowInset: CGFloat = 13
+  /// All values share one column, left of the arrows.
+  static let trailingInset: CGFloat = 26
 
   static func width(for values: [String]) -> CGFloat {
     let widest = values.map { ($0 as NSString).size(withAttributes: [.font: font]).width }.max() ?? 0
@@ -51,10 +56,8 @@ enum MenuValueColumn {
     let style = NSMutableParagraphStyle()
     style.alignment = .right
     style.lineBreakMode = .byClipping
-    // Keep the metric axis independent of long localized commands and missing labels.
-    var area = bounds
-    if spansChart || value.hasSuffix("%") { area.size.width = min(bounds.width, minimumWidth) }
-    let column = rect(in: area, spansChart: spansChart)
+    // Right-aligned at the same inset, however wide the menu is.
+    let column = rect(in: bounds, spansChart: spansChart)
     // A reading may become unavailable during menu tracking, when width is fixed.
     let fits = (value as NSString).size(withAttributes: [.font: font]).width <= column.width
     ((fits ? value : "—") as NSString).draw(in: column, withAttributes: [
@@ -64,28 +67,45 @@ enum MenuValueColumn {
   }
 }
 
-// Only CPU, GPU and RAM need a checkmark gutter. AppKit still owns the
-// underlying menu item, its state, keyboard navigation and accessibility.
+extension NSColor {
+  /// secondaryLabelColor nearly disappears on the translucent menu.
+  static var menuGray: NSColor { .labelColor.withAlphaComponent(0.6) }
+}
+
+/// A menu row with a reading. AppKit draws nothing for an item with a view, so the row
+/// draws its own title, at the inset of the native titles.
 @MainActor
 class MenuReadingView: NSView {
-  var checked = false { didSet { needsDisplay = true } }
-  var highlighted = false { didSet { needsDisplay = true } }
+  /// The checkmark of Enabled moves the native titles from 14 to 24 pt.
+  static let titleInset: CGFloat = 24
+  static let rowHeight: CGFloat = 22
+
+  var title = "" { didSet { needsDisplay = true } }
+  var textColor: NSColor { .labelColor }
+
+  init() {
+    super.init(frame: NSRect(x: 0, y: 0, width: MenuValueColumn.minimumWidth, height: Self.rowHeight))
+    autoresizingMask = .width
+    setAccessibilityElement(true)
+    setAccessibilityRole(.staticText)
+  }
+
+  required init?(coder: NSCoder) { nil }
 
   override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
   override func draw(_ dirtyRect: NSRect) {
-    guard checked else { return }
-    let mark = NSAttributedString(string: "✓", attributes: [
-      .font: NSFont.menuFont(ofSize: 13),
-      .foregroundColor: highlighted ? NSColor.selectedMenuItemTextColor : NSColor.labelColor,
+    let text = NSAttributedString(string: title, attributes: [
+      .font: NSFont.menuFont(ofSize: 0), .foregroundColor: textColor,
     ])
-    mark.draw(at: NSPoint(x: 10, y: floor(bounds.midY - mark.size().height / 2)))
+    text.draw(at: NSPoint(x: Self.titleInset, y: floor(bounds.midY - text.size().height / 2)))
   }
 }
 
 @MainActor
 final class SwapReadingView: MenuReadingView {
   private(set) var value = "Unavailable"
+  override var textColor: NSColor { .menuGray }
   // Keep the original localized value for accessibility and the status item.
   static func displayValue(_ value: String) -> String {
     value.replacingOccurrences(of: #"(?<=\d)\h+(?=(?:GB|ГБ)$)"#, with: "", options: .regularExpression)
@@ -106,13 +126,15 @@ final class SwapReadingView: MenuReadingView {
   override func draw(_ dirtyRect: NSRect) {
     super.draw(dirtyRect)
     // Swap has no graph, so its complete localized amount can extend left.
-    MenuValueColumn.draw(Self.displayValue(value), in: bounds, highlighted: highlighted, spansChart: true)
+    MenuValueColumn.draw(Self.displayValue(value), in: bounds, highlighted: false, spansChart: true,
+                         color: textColor)
   }
 }
 
 @MainActor
 final class UptimeReadingView: MenuReadingView {
   private(set) var value = ""
+  override var textColor: NSColor { .menuGray }
 
   static func format(_ seconds: TimeInterval, locale: Locale) -> String {
     let formatter = DateComponentsFormatter()
@@ -135,21 +157,24 @@ final class UptimeReadingView: MenuReadingView {
 
   override func draw(_ dirtyRect: NSRect) {
     super.draw(dirtyRect)
-    MenuValueColumn.draw(value, in: bounds, highlighted: false, spansChart: true)
+    MenuValueColumn.draw(value, in: bounds, highlighted: false, spansChart: true, color: textColor)
   }
 }
 
+/// The row of a metric opens the submenu with its menu bar modes. AppKit draws neither
+/// the highlight nor the arrow for an item with a view.
 @MainActor
 final class MetricReadingView: MenuReadingView {
   let metric: Preferences.Metric
   private(set) var value = "Unavailable"
   private(set) var slots: [LoadHistory.Slot] = []
   private(set) var valueColor = NSColor.labelColor
+  var isHighlighted = false { didSet { if isHighlighted != oldValue { needsDisplay = true } } }
+  override var textColor: NSColor { isHighlighted ? .selectedMenuItemTextColor : .labelColor }
 
   init(_ metric: Preferences.Metric) {
     self.metric = metric
-    super.init(frame: .zero)
-    setAccessibilityElement(false)
+    super.init()
   }
 
   required init?(coder: NSCoder) { nil }
@@ -162,10 +187,28 @@ final class MetricReadingView: MenuReadingView {
   }
 
   override func draw(_ dirtyRect: NSRect) {
+    if isHighlighted {
+      NSColor.selectedContentBackgroundColor.setFill()
+      NSBezierPath(roundedRect: bounds.insetBy(dx: 5, dy: 0), xRadius: 4, yRadius: 4).fill()
+    }
     super.draw(dirtyRect)
-    MenuValueColumn.draw(value, in: bounds, highlighted: highlighted, color: valueColor)
+    MenuValueColumn.draw(value, in: bounds, highlighted: isHighlighted, color: valueColor)
+    drawArrow()
     let scale = max(1, abs(NSGraphicsContext.current?.cgContext.ctm.a ?? 1))
     let chart = LoadHistoryView.chartRect(in: bounds, scale: scale)
     HistoryChart.draw(metric, slots: slots, in: chart, pixel: 1 / scale)
+  }
+
+  private func drawArrow() {
+    let tip = NSPoint(x: bounds.maxX - MenuValueColumn.arrowInset - 1, y: bounds.midY)
+    let arrow = NSBezierPath()
+    arrow.move(to: NSPoint(x: tip.x - 4, y: tip.y + 4))
+    arrow.line(to: tip)
+    arrow.line(to: NSPoint(x: tip.x - 4, y: tip.y - 4))
+    arrow.lineWidth = 1.5
+    arrow.lineCapStyle = .round
+    arrow.lineJoinStyle = .round
+    (isHighlighted ? textColor : .menuGray).setStroke()
+    arrow.stroke()
   }
 }

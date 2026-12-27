@@ -6,6 +6,27 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.0.11] — 2026-12-27
+
+### Added
+
+- **Enabled** is the first row of the menu under About and the first setting. Switched off, MiniMon takes no readings, the menu bar shows a gray chip and all other settings stay.
+- Choose **Off**, **Value** or **Chart** for each of CPU, GPU and RAM in the menu bar. Chart shows the live history instead of the percentage. All three can be off: an icon then opens the menu. Pick a mode from the submenu of each row in the menu, or in Settings.
+- Check for Updates opens a window with the installed version, the result and the update command for Homebrew or the command-line installer. Run in Terminal places the command at the iTerm prompt without running it, or offers to copy it.
+- About shows the commit and date of the build, links to release notes and the issue tracker, and the update found by the last check.
+
+### Changed
+
+- A new app icon: a chart line shaped like the letter M in a chip on blue glass. The menu bar shows the same chip when CPU, GPU and RAM are all off.
+- The height of the RAM chart shows the amount of memory pressure, as in Activity Monitor. It used to be one fixed height for each of Normal, Warning and Critical. The colors stay.
+- About MiniMon is the first menu row. Swap and Uptime are gray, because they only inform.
+- Settings are grouped into General, Dock, Menu Bar and History.
+- Thin lines divide the graphs when the Dock shows all of them.
+
+### Removed
+
+- The "Uses macOS system APIs" line in About.
+
 ## [0.0.10] — 2026-12-23
 
 ### Added
@@ -170,7 +191,8 @@ Initial release.
 - `scripts/update-cask.sh` — bumps `version` / `sha256` in the tap cask.
 - Homebrew tap at [`ihororlovskyi/homebrew-tap`](https://github.com/ihororlovskyi/homebrew-tap), installable via `brew install --cask chipbar`.
 
-[Unreleased]: https://github.com/ihororlovskyi/minimon/compare/v0.0.10...HEAD
+[Unreleased]: https://github.com/ihororlovskyi/minimon/compare/v0.0.11...HEAD
+[0.0.11]: https://github.com/ihororlovskyi/minimon/compare/v0.0.10...v0.0.11
 [0.0.10]: https://github.com/ihororlovskyi/minimon/compare/v0.0.9...v0.0.10
 [0.0.9]: https://github.com/ihororlovskyi/minimon/compare/v0.0.8...v0.0.9
 [0.0.8]: https://github.com/ihororlovskyi/minimon/compare/v0.0.7...v0.0.8

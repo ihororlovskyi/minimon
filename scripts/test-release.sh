@@ -53,7 +53,6 @@ echo
 echo "✓ Done."
 echo "  Verify visually:"
 echo "    - Finder: open /Applications  (icon should be MiniMon.app)"
-echo "    - About MiniMon / Про MiniMon: open the submenu with Right Arrow, check name and version"
+echo "    - About MiniMon / Про MiniMon: first menu row, check version, commit, date and the links"
 echo "    - Check that VoiceOver announces the version and date on the About item"
-echo "    - Check the localized build or release date and press Return on GitHub to open the repository"
 echo "    - Quit row: 'Quit MiniMon'"

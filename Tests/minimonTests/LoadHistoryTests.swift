@@ -34,6 +34,20 @@ final class LoadHistoryTests: XCTestCase {
     XCTAssertNil(history.columns(minutes: 5).first?.pressure)
   }
 
+  func testPressureAmountKeepsPeaksAndGaps() {
+    XCTAssertEqual([0, 91, 100, 120].map { MemorySample.amount(availablePercent: $0) }, [1, 0.09, 0, 0])
+    var history = LoadHistory()
+    func record(_ amount: Double?, at time: Double) {
+      let memory = MemorySample(pressure: .normal, pressureAmount: amount)
+      history.record(Snapshot(cpu: 0, gpu: 0, ram: 0.5, memory: memory), at: time)
+    }
+    record(0.6, at: 0)
+    record(0.1, at: 4)
+    record(nil, at: 5)
+    record(0, at: 10)
+    XCTAssertEqual(history.columns(minutes: 5).suffix(3).map(\.pressureAmount), [0.6, nil, 0])
+  }
+
   func testPeakWithinSlotAndRealZero() {
     var history = LoadHistory()
     history.record(sample(.warning, gpu: 0.9), at: 0)
@@ -134,15 +148,15 @@ final class HistoryMenuTests: XCTestCase {
     let prefs = Preferences(defaults: defaults)
     prefs.showInDock = true
     prefs.dockMetric = .ram
-    XCTAssertTrue(prefs.setMetricVisible(.cpu, false))
+    prefs.setMenuBarMode(.off, for: .cpu)
     var dock: DockReading?
     let controller = StatusBarController(preferences: prefs) { dock = $0.first }
-    let cpu = controller.menu.items[0]
+    let cpu = controller.menu.items[4]
     controller.update(with: Snapshot(cpu: nil, gpu: 0.5, ram: 0.9))
     XCTAssertTrue(cpu.accessibilityLabel()?.contains("CPU: Unavailable") == true)
     controller.update(with: Snapshot(cpu: 0.42, gpu: 0.5, ram: 0.9))
     XCTAssertTrue(cpu.accessibilityLabel()?.contains("CPU: 42% (User 42%, System 0%)") == true)
-    XCTAssertEqual(cpu.state, .off)
+    XCTAssertEqual(controller.statusView.cells.cpu, .off)
     XCTAssertEqual(dock?.metric, .ram)
     XCTAssertEqual(dock?.value, "90%")
   }
@@ -160,10 +174,9 @@ final class HistoryMenuTests: XCTestCase {
       let controller = StatusBarController(preferences: Preferences(defaults: defaults), locale: locale) { _ in }
       let menu = controller.menu
       menu.update()
-      let item = menu.items[5]
+      let item = menu.items[9]
       XCTAssertEqual(item.title, locale == uk ? "Час роботи" : "Uptime")
       XCTAssertFalse(item.isEnabled)
-      XCTAssertFalse(controller.uptimeReading.checked)
       XCTAssertFalse(controller.uptimeReading.value.isEmpty)
       XCTAssertTrue(item.accessibilityLabel()?.hasSuffix(controller.uptimeReading.value) == true)
       // The longest value must not run into the title.
@@ -206,7 +219,7 @@ final class HistoryMenuTests: XCTestCase {
         let first = try XCTUnwrap(ink.first)
         let last = try XCTUnwrap(ink.last)
         let measured = (value as NSString).size(withAttributes: [.font: MenuValueColumn.font]).width
-        XCTAssertEqual(CGFloat(last + 1) / CGFloat(scale), bounds.maxX - 13, accuracy: 2, value)
+        XCTAssertEqual(CGFloat(last + 1) / CGFloat(scale), bounds.maxX - 26, accuracy: 2, value)
         XCTAssertEqual(CGFloat(last - first + 1) / CGFloat(scale), measured, accuracy: 4, value)
         if value == "100%" {
           let gap = CGFloat(first) / CGFloat(scale) - LoadHistoryView.chartEnd
@@ -220,16 +233,17 @@ final class HistoryMenuTests: XCTestCase {
   }
 
   func testPaintedChartExtentAndBucketCount() throws {
-    var slots = Array(repeating: LoadHistory.Slot(pressure: .critical, cpuUsage: CPUUsage(total: 1, system: 0.2), gpu: 1, ram: 1), count: 60)
+    var slots = Array(repeating: LoadHistory.Slot(pressure: .critical, pressureAmount: 1,
+                                                  cpuUsage: CPUUsage(total: 1, system: 0.2), gpu: 1, ram: 1), count: 60)
     slots[21] = LoadHistory.Slot()
-    slots[22] = LoadHistory.Slot(pressure: .critical, cpuUsage: CPUUsage(total: 0, system: 0), gpu: 0, ram: 0)
+    slots[22] = LoadHistory.Slot(pressure: .critical, pressureAmount: 0, cpuUsage: CPUUsage(total: 0, system: 0), gpu: 0, ram: 0)
     slots[23] = slots[22] // A flat zero run before the slope back to full load.
     for metric in Preferences.Metric.allCases {
       let row = MetricReadingView(metric)
-      row.frame = NSRect(x: 0, y: 0, width: 235, height: 22)
+      row.frame = NSRect(x: 0, y: 0, width: 258, height: 22)
       row.update(value: "100%", slots: slots)
       for scale in [1, 2] {
-        let bitmap = try XCTUnwrap(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 235 * scale,
+        let bitmap = try XCTUnwrap(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 258 * scale,
           pixelsHigh: 22 * scale, bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true,
           isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
         bitmap.size = row.bounds.size
@@ -240,7 +254,7 @@ final class HistoryMenuTests: XCTestCase {
         NSGraphicsContext.restoreGraphicsState()
         var columns = Set<Int>()
         var lines = Set<Int>()
-        for x in (60 * scale)..<(188 * scale) {
+        for x in (70 * scale)..<(198 * scale) {
           for y in 0..<bitmap.pixelsHigh where (bitmap.colorAt(x: x, y: y)?.alphaComponent ?? 0) > 0.5 {
             columns.insert(x)
             lines.insert(y)
@@ -262,7 +276,7 @@ final class HistoryMenuTests: XCTestCase {
             }
           } else {
             XCTAssertGreaterThan(ink(x, bottom), 0)
-            if (index == 22 || index == 23) && metric != .ram {
+            if index == 22 || index == 23 {
               // The last zero shares an antialiased slope with the next full sample.
               if index == 22 { XCTAssertEqual(ink(x, bottom - 1), 0) }
               if index == 23 { XCTAssertEqual(ink(x, scale), 0) }
@@ -284,12 +298,41 @@ final class HistoryMenuTests: XCTestCase {
     }
   }
 
+  func testRAMChartHeightFollowsTheAmountAndColorFollowsTheState() throws {
+    // Warning at 60 %, then normal at 10 %. The state alone does not set the height: normal starts at 40 %.
+    let slots = (0..<60).map { index in
+      LoadHistory.Slot(pressure: index < 30 ? .warning : .normal,
+                       pressureAmount: index < 30 ? 0.6 : (index < 40 ? 0.4 : 0.1))
+    }
+    for scale in [1, 2] {
+      let bitmap = try XCTUnwrap(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 120 * scale,
+        pixelsHigh: 100 * scale, bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true,
+        isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
+      bitmap.size = NSSize(width: 120, height: 100)
+      NSGraphicsContext.saveGraphicsState()
+      NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: bitmap)
+      HistoryChart.draw(.ram, slots: slots, in: NSRect(x: 0, y: 0, width: 120, height: 100), pixel: 1 / CGFloat(scale))
+      NSGraphicsContext.restoreGraphicsState()
+      func color(_ x: Int, _ y: Int) throws -> NSColor {
+        try XCTUnwrap(bitmap.colorAt(x: x * scale, y: y)?.usingColorSpace(.sRGB))
+      }
+      for (x, height, isWarning) in [(20, 60.0, true), (70, 40.0, false), (100, 10.0, false)] {
+        let top = try XCTUnwrap(try (0..<bitmap.pixelsHigh).first { try color(x, $0).greenComponent > 0.2 })
+        XCTAssertEqual(100 - Double(top) / Double(scale), height, accuracy: 1, "\(x) @\(scale)x")
+        let fill = try color(x, bitmap.pixelsHigh - 3 * scale)
+        XCTAssertEqual(fill.redComponent > fill.greenComponent, isWarning, "\(x) @\(scale)x")
+      }
+      // No dark seam where the state changes.
+      for x in 58...61 { XCTAssertGreaterThan(try color(x, bitmap.pixelsHigh - 3 * scale).greenComponent, 0.35) }
+    }
+  }
+
   func testMenuValueColumnFitsLocalizedReadings() throws {
     let bounds = NSRect(x: 0, y: 0, width: 372, height: 22)
     let column = MenuValueColumn.rect(in: bounds)
     XCTAssertEqual(LoadHistoryView.chartStart - LoadHistoryView.titleEnd, LoadHistoryView.gutter)
     XCTAssertEqual(LoadHistoryView.chartEnd - LoadHistoryView.chartStart, 120)
-    XCTAssertEqual(column.maxX, bounds.maxX - 13)
+    XCTAssertEqual(column.maxX, bounds.maxX - 26)
     XCTAssertGreaterThan(column.minX, LoadHistoryView.chartEnd)
     XCTAssertTrue(bounds.contains(column))
     for value in ["100%", "12.24 GB", "12,24 GB", "999.99 GB", "999,99 ГБ", "Unavailable", "Недоступно"] {
@@ -307,20 +350,19 @@ final class HistoryMenuTests: XCTestCase {
     for key in ["cpu", "gpu", "ram"] { defaults.set(false, forKey: "minimon.show." + key) }
     defaults.set(true, forKey: "minimon.show.swap")
     let prefs = Preferences(defaults: defaults)
-    XCTAssertEqual(prefs.metricVisibility, .defaults)
+    XCTAssertEqual(prefs.menuBarCells, .defaults)
     prefs.showInDock = true
     prefs.dockMetric = .gpu
     var dock: DockReading?
     let controller = StatusBarController(preferences: prefs, locale: Locale(identifier: "en")) { dock = $0.first }
     let menu = controller.menu
     let item = try XCTUnwrap(menu.item(withTitle: "Swap"))
-    XCTAssertEqual(menu.index(of: item), 3)
+    XCTAssertEqual(menu.index(of: item), 7)
     menu.update()
-    XCTAssertNil(item.view)
+    XCTAssertTrue(item.view === controller.swapReading)
     XCTAssertNil(item.action)
     XCTAssertFalse(item.isEnabled)
     XCTAssertNil(controller.swapReading.hitTest(.zero))
-    XCTAssertFalse(controller.swapReading.checked)
     let formatter = ByteCountFormatter()
     formatter.countStyle = .memory
     formatter.allowsNonnumericFormatting = false
@@ -350,31 +392,21 @@ final class HistoryMenuTests: XCTestCase {
       var dock: DockReading?
       let controller = StatusBarController(preferences: prefs) { dock = $0.first }
       let menu = controller.menu
-      let history = try XCTUnwrap(menu.items[4].view as? LoadHistoryView)
+      let history = try XCTUnwrap(menu.items[8].view as? LoadHistoryView)
+      controller.menu.performActionForItem(at: menu.index(of: try XCTUnwrap(menu.item(withTitle: "Settings…"))))
+      defer { controller.settingsWindow?.close() }
       let sample = Snapshot(cpu: 0.42, gpu: 0.55, ram: 0.9, memory: MemorySample(pressure: .warning))
       controller.update(with: sample)
-      let titles = ["CPU", "GPU", "RAM"]
-      let items = try titles.map { try XCTUnwrap(menu.item(withTitle: $0)) }
-      // Each step toggles one checkbox. Cover every nonempty subset, then restore defaults.
-      var previous = 3
-      for mask in [3, 1, 5, 4, 6, 2, 3, 7, 3] {
-        if previous != mask {
-          let item = items[(previous ^ mask).trailingZeroBitCount]
-          menu.performActionForItem(at: menu.index(of: item))
-        }
-        previous = mask
+      for cells in MenuBarCells.combinations {
+        for metric in Preferences.Metric.allCases { controller.choose(cells[metric], for: metric) }
         controller.update(with: sample)
-        let expected = [1, 2, 4].map { mask & $0 != 0 }
-        let visible = prefs.metricVisibility
-        XCTAssertEqual([visible.cpu, visible.gpu, visible.ram], expected)
-        XCTAssertEqual(items.map { $0.state == .on }, expected)
-        XCTAssertTrue(menu.items[4].view === history)
+        XCTAssertEqual(prefs.menuBarCells, cells)
+        XCTAssertTrue(menu.items[8].view === history)
         XCTAssertFalse(history.isHidden)
         XCTAssertEqual(controller.cpuReading.slots.last?.cpu, 0.42)
         XCTAssertEqual(controller.gpuReading.slots.last?.gpu, 0.55)
         XCTAssertEqual(controller.ramReading.value, "90%")
         XCTAssertEqual(controller.ramReading.slots.last?.ram, 0.9)
-        XCTAssertEqual(Preferences(defaults: defaults).metricVisibility, visible)
         XCTAssertEqual(history.history.columns(minutes: 5).last?.cpu, 0.42)
         XCTAssertEqual(history.history.columns(minutes: 5).last?.gpu, 0.55)
         XCTAssertEqual(history.history.columns(minutes: 5).last?.pressure, .warning)
@@ -384,34 +416,135 @@ final class HistoryMenuTests: XCTestCase {
     }
   }
 
-  func testNativeMetricRowsRemainActionableWhileReadingsRefresh() throws {
+  func testMetricRowsOpenModesAndKeepReadingsFresh() throws {
     let suite = UUID().uuidString
     let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
     defer { defaults.removePersistentDomain(forName: suite) }
     let controller = StatusBarController(preferences: Preferences(defaults: defaults), locale: Locale(identifier: "en")) { _ in }
     let menu = controller.menu
+    menu.update()
     let readings = [controller.cpuReading, controller.gpuReading, controller.ramReading]
-    for (item, reading) in zip(menu.items, readings) {
+    for (item, reading) in zip(menu.items[4...6], readings) {
       XCTAssertEqual(menu.items.filter { $0.title == item.title }.count, 1)
-      XCTAssertNil(item.view)
+      XCTAssertTrue(item.view === reading)
+      XCTAssertNotNil(item.submenu)
       XCTAssertTrue(item.isEnabled)
-      XCTAssertTrue(item.target === controller)
-      XCTAssertTrue(item.isAccessibilityElement())
-      XCTAssertEqual(item.accessibilityRole(), .menuItem)
-      XCTAssertFalse(reading.isAccessibilityElement())
+      controller.menu(menu, willHighlight: item)
+      XCTAssertEqual(readings.map(\.isHighlighted), readings.map { $0 === reading })
+      controller.menuDidClose(menu)
+      XCTAssertFalse(reading.isHighlighted)
+      XCTAssertEqual(item.state, .off)
+      XCTAssertEqual(item.indentationLevel, 0)
+      XCTAssertEqual(reading.title, item.title)
+      XCTAssertEqual(reading.autoresizingMask, .width)
+      XCTAssertTrue(reading.isAccessibilityElement())
       reading.frame = NSRect(x: 0, y: 0, width: 372, height: 22)
       XCTAssertNil(reading.hitTest(NSPoint(x: 130, y: 10)))
-      controller.menu(menu, willHighlight: item)
       controller.update(with: Snapshot(cpu: 0.3, gpu: 0.3, ram: 0.3))
-      XCTAssertTrue(reading.highlighted)
       XCTAssertEqual(reading.value, "30%")
-      XCTAssertTrue(item.accessibilityLabel()?.localizedCaseInsensitiveContains("show in menu bar") == true)
       controller.update(with: Snapshot(cpu: 0.6, gpu: 0.6, ram: 0.6))
       XCTAssertEqual(reading.value, "60%")
       XCTAssertTrue(item.accessibilityLabel()?.contains("60%") == true)
+      XCTAssertEqual(reading.accessibilityLabel(), item.accessibilityLabel())
     }
-    controller.menu(menu, willHighlight: nil)
-    XCTAssertFalse(readings.contains { $0.highlighted })
+  }
+
+  func testValuesEndAtTheRightInsetOfAWiderMenu() throws {
+    for width in [258, 272, 320] {
+      for scale in [1, 2] {
+        let cpu = MetricReadingView(.cpu), swap = SwapReadingView(), uptime = UptimeReadingView()
+        cpu.update(value: "27%", slots: [])
+        swap.update(bytes: 0, unavailable: "Unavailable")
+        uptime.update("17 год 36 хв")
+        for row in [cpu, swap, uptime] as [MenuReadingView] {
+          row.setFrameSize(NSSize(width: width, height: 22))
+          let bitmap = try XCTUnwrap(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: width * scale,
+            pixelsHigh: 22 * scale, bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true,
+            isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
+          bitmap.size = row.bounds.size
+          NSGraphicsContext.saveGraphicsState()
+          NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: bitmap)
+          row.draw(row.bounds)
+          NSGraphicsContext.restoreGraphicsState()
+          func lastInk(before end: Int) throws -> CGFloat {
+            let last = try XCTUnwrap((0..<end * scale).last { x in
+              (0..<bitmap.pixelsHigh).contains { (bitmap.colorAt(x: x, y: $0)?.alphaComponent ?? 0) > 0.1 }
+            })
+            return CGFloat(last + 1) / CGFloat(scale)
+          }
+          XCTAssertEqual(try lastInk(before: width - 22), CGFloat(width) - 26, accuracy: 2, "\(width) @\(scale)x")
+          // Only a metric has the submenu arrow, under the version and the shortcuts.
+          XCTAssertEqual(try lastInk(before: width), CGFloat(width) - (row === cpu ? 13 : 26), accuracy: 2, "\(width) @\(scale)x")
+        }
+      }
+    }
+  }
+
+  func testRowsFillTheMenuAndTheLongestVersionFits() throws {
+    for language in ["en_US", "uk_UA"] {
+      let suite = UUID().uuidString
+      let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+      defer { defaults.removePersistentDomain(forName: suite) }
+      let controller = StatusBarController(preferences: Preferences(defaults: defaults),
+        locale: Locale(identifier: language),
+        info: ["CFBundleShortVersionString": "0.0.11", AboutInfo.prereleaseKey: "rc10"]) { _ in }
+      let menu = controller.menu
+      controller.update(with: Snapshot(cpu: 1, gpu: 1, ram: 1, memory: MemorySample(swapBytes: 13_142_599_926)))
+      controller.menuWillOpen(menu)
+      let width = menu.size.width
+      let rows = menu.items.compactMap { $0.view as? MenuReadingView }
+      XCTAssertEqual(rows.count, 5)
+      for row in rows { XCTAssertEqual(row.frame.width + MenuValueColumn.checkmarkColumn, width, row.title) }
+      // The open menu stretches its rows; the next one is no wider.
+      for row in rows { row.setFrameSize(NSSize(width: width, height: 22)) }
+      controller.menuNeedsUpdate(menu)
+      controller.menuWillOpen(menu)
+      XCTAssertEqual(menu.size.width, width)
+      // The overlaid version has room beside the About title.
+      let title = (menu.items[0].title as NSString).size(withAttributes: [.font: NSFont.menuFont(ofSize: 0)]).width
+      XCTAssertEqual(controller.versionLabel.stringValue, "v0.0.11-rc10")
+      XCTAssertLessThan(MenuReadingView.titleInset + title + 16 + controller.versionLabel.frame.width + 11, width)
+    }
+  }
+
+  /// Metrics read as normal text, Swap and Uptime as gray, at the inset of the native rows.
+  func testRowNamesUseTheirColorAtTheNativeInset() throws {
+    for appearance in [NSAppearance.Name.aqua, .darkAqua] {
+      for scale in [1, 2] {
+        let rows: [MenuReadingView] = [MetricReadingView(.cpu), MetricReadingView(.gpu), MetricReadingView(.ram),
+                                       SwapReadingView(), UptimeReadingView()]
+        for (row, title) in zip(rows, ["CPU", "GPU", "RAM", "Swap", "Uptime"]) {
+          row.title = title
+          row.appearance = NSAppearance(named: appearance)
+          let bitmap = try XCTUnwrap(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 248 * scale,
+            pixelsHigh: 22 * scale, bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true,
+            isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
+          bitmap.size = row.bounds.size
+          NSGraphicsContext.saveGraphicsState()
+          NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: bitmap)
+          NSAppearance(named: appearance)!.performAsCurrentDrawingAppearance { row.draw(row.bounds) }
+          NSGraphicsContext.restoreGraphicsState()
+          var first: Int?
+          var strongest: NSColor?
+          // Only the name column, left of the chart and the value.
+          for x in 0..<(60 * scale) {
+            for y in 0..<bitmap.pixelsHigh {
+              guard let color = bitmap.colorAt(x: x, y: y), color.alphaComponent > 0.1 else { continue }
+              if first == nil { first = x }
+              if color.alphaComponent > (strongest?.alphaComponent ?? 0) { strongest = color }
+            }
+          }
+          XCTAssertEqual(CGFloat(try XCTUnwrap(first, title)) / CGFloat(scale), MenuReadingView.titleInset,
+                         accuracy: 1.5, title)
+          // labelColor is about 85% opaque, secondaryLabelColor 50% to 55%.
+          let ink = try XCTUnwrap(strongest?.usingColorSpace(.sRGB))
+          let opacity: ClosedRange<CGFloat> = row is MetricReadingView ? 0.7...1 : 0.4...0.65
+          XCTAssertTrue(opacity.contains(ink.alphaComponent), "\(title) \(ink.alphaComponent) \(appearance.rawValue) @\(scale)x")
+          if appearance == .darkAqua { XCTAssertGreaterThan(ink.redComponent, 0.8, title) }
+          else { XCTAssertLessThan(ink.redComponent, 0.2, title) }
+        }
+      }
+    }
   }
 
   func testMissingRAMLeavesNoStartupSamplesOrFalseZeros() throws {
@@ -434,15 +567,16 @@ final class HistoryMenuTests: XCTestCase {
     let levels: [MemoryPressure?] = [.warning, .normal, .warning, .normal, nil, .critical, nil]
     var history = LoadHistory()
     for (index, level) in levels.enumerated() {
-      let sample = Snapshot(cpu: 0, gpu: nil, ram: 0.78, memory: MemorySample(pressure: level))
+      let memory = MemorySample(pressure: level, pressureAmount: level == nil ? nil : 0.5)
+      let sample = Snapshot(cpu: 0, gpu: nil, ram: 0.78, memory: memory)
       history.record(sample, at: Double(index * 5))
     }
     let row = MetricReadingView(.ram)
-    row.frame = NSRect(x: 0, y: 0, width: 235, height: 22)
+    row.frame = NSRect(x: 0, y: 0, width: 248, height: 22)
     for scale in [1, 2] {
       for current in [MemoryPressure.normal, .warning, .critical] {
         row.update(value: "78%", slots: history.columns(minutes: 5), pressure: current)
-        let bitmap = try XCTUnwrap(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 235 * scale,
+        let bitmap = try XCTUnwrap(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 248 * scale,
           pixelsHigh: 22 * scale, bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true,
           isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
         bitmap.size = row.bounds.size
@@ -455,24 +589,21 @@ final class HistoryMenuTests: XCTestCase {
         for (index, level) in levels.enumerated() {
           let x = left + (60 - levels.count + index) * 2 * scale + scale
           let rgb = try XCTUnwrap(bitmap.colorAt(x: x, y: 20 * scale)?.usingColorSpace(.sRGB))
-          let height: Int
           switch level {
           case .normal:
-            height = 9
             XCTAssertGreaterThan(rgb.greenComponent, rgb.redComponent)
           case .warning:
-            height = 15
             XCTAssertGreaterThan(rgb.redComponent, rgb.greenComponent)
             XCTAssertGreaterThan(rgb.greenComponent, rgb.blueComponent * 2)
           case .critical:
-            height = 20
             XCTAssertGreaterThan(rgb.redComponent, rgb.greenComponent * 3)
-          case nil: height = 0
+          case nil: break
           }
           let painted = (scale..<(21 * scale)).filter {
             bitmap.colorAt(x: x, y: $0)!.usingColorSpace(.sRGB)!.redComponent > 0
           }
-          XCTAssertEqual(painted.count, height * scale)
+          // The state sets only the color.
+          XCTAssertEqual(painted.count, level == nil ? 0 : 10 * scale)
         }
       }
     }
@@ -509,7 +640,7 @@ final class HistoryMenuTests: XCTestCase {
           else { XCTAssertLessThan(rgb.greenComponent, 0.6) }
         }
       }
-      XCTAssertEqual(ram.accessibilityLabel(), "RAM: \(value) used. Memory pressure: \(level?.label ?? "Unavailable"). Chart: highest pressure every 5 seconds over 5 minutes. Show in menu bar.")
+      XCTAssertEqual(ram.accessibilityLabel(), "RAM: \(value) used. Memory pressure: \(level?.label ?? "Unavailable"). Chart: highest pressure every 5 seconds over 5 minutes.")
       XCTAssertEqual(dock?.pressure, level)
       XCTAssertEqual(dock?.value, value)
     }
@@ -523,39 +654,38 @@ final class HistoryMenuTests: XCTestCase {
       let controller = StatusBarController(preferences: Preferences(defaults: defaults),
         locale: Locale(identifier: uk ? "uk_UA" : "en_US")) { _ in }
       let menu = controller.menu
-      let anchor = try XCTUnwrap(menu.items[4].view)
+      let anchor = try XCTUnwrap(menu.items[8].view)
       controller.update(with: Snapshot(cpu: 1, gpu: 1, ram: 1, memory: MemorySample(swapBytes: 13_142_599_926)))
       menu.update()
-      let label = try XCTUnwrap(menu.items[2].accessibilityLabel())
+      let label = try XCTUnwrap(menu.items[6].accessibilityLabel())
       XCTAssertTrue(label.contains(uk ? "зайнято 100%" : "100% used"))
       XCTAssertTrue(label.contains(uk ? "Тиск на пам’ять: недоступно" : "Memory pressure: Unavailable"))
       XCTAssertTrue(label.contains(uk ? "5 хвилин" : "5 minutes"))
-      for item in menu.items.prefix(2) {
+      for item in menu.items[4...5] {
         XCTAssertTrue(item.accessibilityLabel()?.contains(uk ? "5 хвилин" : "5 minutes") == true)
       }
-      let swapAX = try XCTUnwrap(menu.items[3].accessibilityLabel())
+      let swapAX = try XCTUnwrap(menu.items[7].accessibilityLabel())
       XCTAssertTrue(swapAX.hasPrefix(uk ? "Використано Swap" : "Swap used"))
       XCTAssertFalse(swapAX.contains("CPU"))
-      XCTAssertEqual(anchor.frame.width, 235)
-      XCTAssertFalse(menu.showsStateColumn)
-      for item in menu.items.prefix(4) {
-        XCTAssertEqual(item.indentationLevel, 1)
+      XCTAssertEqual(anchor.frame.width, 258 - MenuValueColumn.checkmarkColumn)
+      for item in menu.items[4...7] {
+        XCTAssertEqual(item.indentationLevel, 0)
         XCTAssertTrue(item.isAccessibilityElement())
       }
-      for item in menu.items.dropFirst(6) where !item.isSeparatorItem {
+      for item in menu.items.dropFirst(11) where !item.isSeparatorItem {
         XCTAssertNil(item.view)
         XCTAssertEqual(item.indentationLevel, 0)
         XCTAssertEqual(item.accessibilityRole(), .menuItem)
         XCTAssertTrue(item.isEnabled)
       }
-      XCTAssertFalse(menu.items[3].isEnabled)
+      XCTAssertFalse(menu.items[7].isEnabled)
       controller.update(with: Snapshot(cpuUsage: nil, gpu: nil, ram: nil))
       menu.update()
-      let column = MenuValueColumn.rect(in: anchor.bounds)
+      let column = MenuValueColumn.rect(in: NSRect(x: 0, y: 0, width: anchor.frame.width + MenuValueColumn.checkmarkColumn, height: 22))
       for text in [controller.cpuReading.value, controller.gpuReading.value, controller.ramReading.value] {
         XCTAssertLessThanOrEqual((text as NSString).size(withAttributes: [.font: MenuValueColumn.font]).width, column.width)
       }
-      let settings = menu.items[9]
+      let settings = menu.items[11]
       let quit = try XCTUnwrap(menu.items.last)
       XCTAssertEqual(settings.keyEquivalent, ",")
       XCTAssertEqual(quit.keyEquivalent, "q")
@@ -603,7 +733,7 @@ final class HistoryMenuTests: XCTestCase {
       let content = try XCTUnwrap(window.contentView)
       content.layoutSubtreeIfNeeded()
       for control: NSControl in [controller.intervalPicker, controller.periodPicker, controller.dockPicker,
-                                controller.showInDock, controller.loginButton] {
+                                controller.showInDock, controller.enabledButton, controller.loginButton] {
         XCTAssertTrue(control.window === window)
         XCTAssertTrue(content.bounds.contains(control.convert(control.bounds, to: content)))
         XCTAssertGreaterThan(control.frame.height, 10)
@@ -616,16 +746,17 @@ final class HistoryMenuTests: XCTestCase {
       root.performActionForItem(at: index)
       XCTAssertTrue(controller.settingsWindow === window)
       XCTAssertTrue(window.isVisible)
-      let commands = root.items.dropFirst(6).map { $0.isSeparatorItem ? "|" : $0.title }
-      XCTAssertEqual(commands, ["|", AboutInfo.title(locale: locale), "|", title,
+      let commands = root.items.dropFirst(10).map { $0.isSeparatorItem ? "|" : $0.title }
+      XCTAssertEqual(root.items.first?.title, AboutInfo.title(locale: locale))
+      XCTAssertEqual(commands, ["|", title,
                                 uk ? "Перевірити наявність оновлень…" : "Check for Updates…",
                                 "|", "Quit MiniMon"])
       let interval = controller.intervalPicker
       XCTAssertEqual(interval.accessibilityLabel(), uk ? "Інтервал" : "Interval")
       XCTAssertEqual(controller.dockPicker.accessibilityLabel(), uk ? "Іконка Dock" : "Dock Icon")
-      XCTAssertEqual(controller.showInDock.title, uk ? "Показувати в Dock" : "Show in Dock")
+      XCTAssertEqual(controller.showInDock.accessibilityLabel(), uk ? "Показувати в Dock" : "Show in Dock")
       let login = controller.loginButton
-      XCTAssertTrue(login.title.hasPrefix(uk ? "Запускати при вході" : "Launch at Login"))
+      XCTAssertTrue(controller.loginLabel.stringValue.hasPrefix(uk ? "Запускати при вході" : "Launch at Login"))
       XCTAssertTrue(login.target === controller)
       XCTAssertEqual(login.action, NSSelectorFromString("toggleLaunchAtLogin"))
       XCTAssertEqual(interval.numberOfItems, 4)
@@ -644,11 +775,91 @@ final class HistoryMenuTests: XCTestCase {
         period.selectItem(at: index)
         XCTAssertTrue(period.sendAction(period.action, to: period.target))
         XCTAssertEqual(Preferences(defaults: defaults).chartMinutes, minutes)
-        for item in root.items.prefix(3) {
+        for item in root.items[4...6] {
           XCTAssertTrue(item.accessibilityLabel()?.contains(uk ? "протягом \(minutes) хвилин" : "over \(minutes) minutes") == true)
         }
         XCTAssertEqual(controller.cpuReading.slots.count, 60)
       }
+    }
+  }
+
+  func testSwitchedOffAppStopsAndShowsAGrayChip() throws {
+    for uk in [false, true] {
+      let suite = UUID().uuidString
+      let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+      defer { defaults.removePersistentDomain(forName: suite) }
+      let prefs = Preferences(defaults: defaults)
+      prefs.showInDock = true
+      var dock: [DockReading] = []
+      let controller = StatusBarController(preferences: prefs, locale: Locale(identifier: uk ? "uk" : "en"),
+                                           present: { _ in }) { dock = $0 }
+      let menu = controller.menu
+      var changes: [Bool] = []
+      controller.onEnabledChange = { changes.append(prefs.isEnabled) }
+      func rows() -> [String] {
+        menu.items.filter { !$0.isHidden && !($0.view is LoadHistoryView) }.map { $0.isSeparatorItem ? "|" : $0.title }
+      }
+      let service = uk ? ["|", "Налаштування…", "Перевірити наявність оновлень…", "|", "Quit MiniMon"]
+                       : ["|", "Settings…", "Check for Updates…", "|", "Quit MiniMon"]
+      let head = [menu.items[0].title, "|", uk ? "Увімкнено" : "Enabled"]
+      let all = rows()
+      XCTAssertEqual(Array(all.prefix(5)), head + ["|", "CPU"])
+      XCTAssertEqual(controller.enabledItem.state, .on)
+      controller.update(with: Snapshot(cpu: 0.4, gpu: 0.5, ram: 0.6))
+
+      menu.performActionForItem(at: 2)
+      XCTAssertEqual(rows(), head + service)
+      XCTAssertEqual(controller.enabledItem.state, .off)
+      XCTAssertFalse(Preferences(defaults: defaults).isEnabled)
+      XCTAssertEqual(controller.statusView.cells, .hidden)
+      XCTAssertEqual(controller.statusWidth, StatusBarView.length(for: .hidden))
+      XCTAssertEqual(dock.map(\.hasData), [false])
+      // A late sample changes nothing.
+      controller.update(with: Snapshot(cpu: 0.7, gpu: 0.7, ram: 0.7))
+      XCTAssertEqual(dock.map(\.value), ["N/A"])
+      XCTAssertEqual(controller.cpuReading.value, "Unavailable")
+      XCTAssertEqual(prefs.menuBarCells, .defaults)
+
+      menu.performActionForItem(at: menu.items.firstIndex { $0.keyEquivalent == "," }!)
+      XCTAssertEqual(controller.enabledButton.state, .off)
+      controller.enabledButton.performClick(nil)
+      XCTAssertEqual(controller.enabledItem.state, .on)
+      XCTAssertEqual(rows(), all)
+      XCTAssertEqual(controller.statusView.cells, .defaults)
+      controller.update(with: Snapshot(cpu: 0.2, gpu: 0.5, ram: 0.6))
+      XCTAssertEqual(controller.cpuReading.value, "20%")
+      XCTAssertEqual(dock.map(\.value), ["20%"])
+      XCTAssertEqual(changes, [false, true])
+      controller.settingsWindow?.close()
+    }
+  }
+
+  func testMenuBarIconFollowsEnabledAndTheChosenMetrics() throws {
+    for cells in [MenuBarCells.allCharts, MenuBarCells(cpu: .off, gpu: .value, ram: .off), .allOff] {
+      let suite = UUID().uuidString
+      let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+      defer { defaults.removePersistentDomain(forName: suite) }
+      let prefs = Preferences(defaults: defaults)
+      for metric in Preferences.Metric.allCases { prefs.setMenuBarMode(cells[metric], for: metric) }
+      let english = Locale(identifier: "en")
+      let controller = StatusBarController(preferences: prefs, locale: english, present: { _ in }) { _ in }
+      func assertShown(_ controller: StatusBarController, _ enabled: Bool) {
+        XCTAssertIdentical(controller.statusImage,
+                           !enabled ? StatusBarView.disabledIcon : cells == .allOff ? StatusBarView.offIcon : nil)
+        XCTAssertEqual(controller.statusView.cells, enabled ? cells : .hidden)
+        XCTAssertEqual(controller.statusWidth, StatusBarView.length(for: enabled ? cells : .hidden))
+        XCTAssertEqual(controller.enabledItem.state, enabled ? .on : .off)
+        XCTAssertEqual(controller.statusLabel, enabled ? "MiniMon" : "MiniMon, off")
+        XCTAssertEqual(prefs.menuBarCells, cells)
+      }
+      assertShown(controller, true)
+      for enabled in [false, true, false] {
+        controller.menu.performActionForItem(at: 2)
+        assertShown(controller, enabled)
+      }
+      // The next launch reads the same state.
+      assertShown(StatusBarController(preferences: Preferences(defaults: defaults), locale: english,
+                                      present: { _ in }) { _ in }, false)
     }
   }
 
@@ -658,21 +869,19 @@ final class HistoryMenuTests: XCTestCase {
     defer { defaults.removePersistentDomain(forName: suite) }
     let controller = StatusBarController(preferences: Preferences(defaults: defaults), locale: Locale(identifier: "en"))
     let menu = controller.menu
-    let view = try XCTUnwrap(menu.items[4].view as? LoadHistoryView)
+    let view = try XCTUnwrap(menu.items[8].view as? LoadHistoryView)
     controller.update(with: Snapshot(cpu: 0.1, gpu: nil, ram: 0.95, memory: MemorySample(pressure: .normal)))
     XCTAssertFalse(view.isAccessibilityElement())
-    XCTAssertEqual(menu.items[3].accessibilityLabel(), "Swap used: Unavailable")
-    XCTAssertEqual(menu.items.prefix(3).map(\.title), ["CPU", "GPU", "RAM"])
+    XCTAssertEqual(menu.items[7].accessibilityLabel(), "Swap used: Unavailable")
+    XCTAssertEqual(menu.items[4...6].map(\.title), ["CPU", "GPU", "RAM"])
     XCTAssertEqual(controller.cpuReading.value, "10%")
     XCTAssertEqual(controller.gpuReading.value, "Unavailable")
     XCTAssertEqual(controller.ramReading.value, "95%")
-    XCTAssertTrue(menu.items[6].isSeparatorItem)
-    for title in ["CPU", "GPU", "RAM", "Quit MiniMon"] {
-      XCTAssertNotNil(menu.item(withTitle: title)?.action, title)
-    }
+    XCTAssertTrue(menu.items[10].isSeparatorItem)
+    XCTAssertNotNil(menu.item(withTitle: "Quit MiniMon")?.action)
     XCTAssertNotNil(menu.item(withTitle: "Settings…")?.action)
     controller.update(with: Snapshot(cpu: 0, gpu: 0, ram: 0.2, memory: MemorySample(pressure: .critical)))
-    XCTAssertTrue(menu.items[2].accessibilityLabel()?.contains("Critical") == true)
+    XCTAssertTrue(menu.items[6].accessibilityLabel()?.contains("Critical") == true)
     XCTAssertEqual(controller.gpuReading.value, "0%")
     XCTAssertEqual(controller.ramReading.value, "20%")
   }

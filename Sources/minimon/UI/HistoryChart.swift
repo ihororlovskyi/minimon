@@ -2,6 +2,9 @@ import AppKit
 
 @MainActor
 enum HistoryChart {
+  /// Divides adjacent charts, which all have a black background.
+  static let separator = NSColor(white: 0.4, alpha: 1)
+
   static func draw(_ metric: Preferences.Metric, slots: [LoadHistory.Slot], in chart: NSRect, pixel: CGFloat) {
     NSGraphicsContext.saveGraphicsState()
     defer { NSGraphicsContext.restoreGraphicsState() }
@@ -63,64 +66,36 @@ enum HistoryChart {
     }
   }
 
+  /// The height is the amount of pressure, the color is the state macOS reports.
   private static func drawPressure(_ slots: [LoadHistory.Slot], in chart: NSRect, pixel: CGFloat) {
-    // These heights encode ordered macOS states, not a percentage or a RAM sample.
-    func levelHeight(_ level: MemoryPressure) -> CGFloat {
-      switch level {
-      case .normal: return chart.height * 0.45
-      case .warning: return chart.height * 0.75
-      case .critical: return chart.height
-      }
-    }
-    // On small Dock tiles, keep the worst recorded state per physical column.
+    // On small Dock tiles, keep the worst sample per physical column.
     let width = max(1, Int((chart.width / pixel).rounded()))
     let count = min(width, slots.count)
-    var levels = [MemoryPressure?](repeating: nil, count: count)
-    for (index, slot) in slots.enumerated() {
-      let column = index * count / slots.count
-      if let state = slot.pressure, state.rawValue > (levels[column]?.rawValue ?? 0) {
-        levels[column] = state
-      }
-    }
+    var columns = [LoadHistory.Slot](repeating: LoadHistory.Slot(), count: count)
+    for (index, slot) in slots.enumerated() { columns[index * count / slots.count].keepPeaks(of: slot) }
     func boundary(_ index: Int) -> CGFloat {
       chart.minX + (CGFloat(index * width) / CGFloat(count)).rounded() * pixel
     }
-    var previousTop: CGFloat?
-    for (index, level) in levels.enumerated() {
-      guard let pressure = level else {
-        previousTop = nil
-        continue
-      }
-      let height = levelHeight(pressure)
-      let fill: NSColor
-      let edge: NSColor
+    // One contour runs through all states. Each stretch shows its part of it in its own color.
+    var start = 0
+    while start < count {
+      guard let pressure = columns[start].pressure else { start += 1; continue }
+      var end = start + 1
+      while end < count, columns[end].pressure == pressure { end += 1 }
+      let (fill, stroke): (Int, Int)
       switch pressure {
-      case .normal:
-        fill = NSColor(srgbRed: 48/255, green: 104/255, blue: 40/255, alpha: 1)
-        edge = NSColor(srgbRed: 0.50, green: 0.91, blue: 0.34, alpha: 1)
-      case .warning:
-        fill = NSColor(srgbRed: 130/255, green: 108/255, blue: 50/255, alpha: 1)
-        edge = NSColor(srgbRed: 1, green: 0.81, blue: 0.30, alpha: 1)
-      case .critical:
-        fill = NSColor(srgbRed: 0.63, green: 0.16, blue: 0.15, alpha: 1)
-        edge = NSColor(srgbRed: 1, green: 0.42, blue: 0.37, alpha: 1)
+      case .normal: (fill, stroke) = (0x306828, 0x80E857)
+      case .warning: (fill, stroke) = (0x826C32, 0xFFCF4D)
+      case .critical: (fill, stroke) = (0xA12926, 0xFF6B5E)
       }
-      let x = boundary(index)
-      let pitch = boundary(index + 1) - x
-      let top = chart.minY + height
-      fill.setFill()
-      NSRect(x: x, y: chart.minY, width: pitch, height: height).fill()
-      edge.setFill()
-      NSRect(x: x, y: top - pixel, width: pitch, height: pixel).fill()
-      // Keep the vertical step inside the taller bucket, in its own color.
-      if let previousTop, previousTop < top {
-        NSRect(x: x, y: previousTop, width: pixel, height: top - previousTop).fill()
+      NSGraphicsContext.saveGraphicsState()
+      NSBezierPath(rect: NSRect(x: boundary(start), y: chart.minY,
+                                width: boundary(end) - boundary(start), height: chart.height)).addClip()
+      area(columns, in: chart, pixel: pixel, fill: fill, stroke: stroke) {
+        $0.pressure == nil ? nil : $0.pressureAmount
       }
-      if index + 1 < levels.count, let next = levels[index + 1], next.rawValue < pressure.rawValue {
-        let nextHeight = levelHeight(next)
-        NSRect(x: x + pitch - pixel, y: chart.minY + nextHeight, width: pixel, height: height - nextHeight).fill()
-      }
-      previousTop = top
+      NSGraphicsContext.restoreGraphicsState()
+      start = end
     }
   }
 }

@@ -20,7 +20,7 @@ targets:
         PRODUCT_NAME: MiniMon
         EXECUTABLE_NAME: minimon
         PRODUCT_MODULE_NAME: minimon
-        MARKETING_VERSION: "0.0.10"
+        MARKETING_VERSION: "0.0.11"
         CURRENT_PROJECT_VERSION: "$(MARKETING_VERSION)"
         MACOSX_DEPLOYMENT_TARGET: "14.0"
         ARCHS: arm64
@@ -37,6 +37,8 @@ targets:
       configs:
         debug:
           ONLY_ACTIVE_ARCH: "YES"
+          # Debug builds and the test host keep their own settings and permissions.
+          PRODUCT_BUNDLE_IDENTIFIER: com.ihororlovskyi.minimon.dev
         release:
           ONLY_ACTIVE_ARCH: "NO"
 

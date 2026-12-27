@@ -1,8 +1,38 @@
 #!/usr/bin/env sh
 set -e
 
-REQUESTED_VERSION="${1:?usage: build-release.sh <version>}"
+USAGE="usage: build-release.sh <version> [--rc <number>]"
+REQUESTED_VERSION="${1:?$USAGE}"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+
+# --rc builds a local release candidate into build/rc without packaging it. Candidates are
+# signed with one certificate, so macOS sees one app from candidate to candidate.
+PRERELEASE=""
+IDENTITY=-
+if [ "$#" -gt 1 ]; then
+  if [ "$#" -ne 3 ] || [ "$2" != --rc ] || ! printf '%s\n' "$3" | grep -Eq '^[1-9][0-9]*$'; then
+    echo "$USAGE" >&2
+    exit 1
+  fi
+  PRERELEASE="rc$3"
+  # The stamped commit must describe what is built.
+  if [ -n "$(git -C "$ROOT" status --porcelain)" ]; then
+    echo "Commit or remove local changes before building a release candidate." >&2
+    exit 1
+  fi
+  # Ihor Orlovskyi Apps, self-signed: only its owner has the key.
+  IDENTITY=6F1E8FF369386FA1119416700E2D41F0DDA487DF
+  case "$(security find-identity -p codesigning)" in
+    *"$IDENTITY"*) ;;
+    *)
+      echo "No certificate $IDENTITY in the keychain." >&2
+      exit 1
+      ;;
+  esac
+fi
+COMMIT=$(git -C "$ROOT" rev-parse --short=7 HEAD)
+# CFBundleVersion only has to grow, also between two candidates of one commit.
+BUILD_NUMBER=$(date -u +%s)
 # The generated project gets its version from project.yml. A release tag
 # must match it rather than silently overriding both bundle versions.
 SETTINGS=$(xcodebuild -project "$ROOT/minimon.xcodeproj" -target minimon -configuration Release -showBuildSettings)
@@ -12,12 +42,25 @@ if ! printf '%s\n' "$VERSION" | grep -Eq '^0[.]0[.][1-9][0-9]*$' || [ "$REQUESTE
   exit 1
 fi
 BUILD_DIR="$ROOT/build"
+if [ -n "$PRERELEASE" ]; then
+  # A fresh folder per candidate, so a failed build leaves the previous one in place.
+  mkdir -p "$ROOT/build/rc"
+  BUILD_DIR=$(mktemp -d "$ROOT/build/rc-stage.XXXXXX")
+fi
 ARCHIVE="$BUILD_DIR/minimon.xcarchive"
 EXPORT_DIR="$BUILD_DIR/export"
 ZIP="$BUILD_DIR/minimon-$VERSION.zip"
 
-rm -rf "$BUILD_DIR"
-mkdir -p "$BUILD_DIR"
+if [ -z "$PRERELEASE" ]; then
+  # Move the previous outputs aside. Release candidates in build/ stay.
+  mkdir -p "$BUILD_DIR"
+  OLD=$(mktemp -d "$BUILD_DIR/previous-release.XXXXXX")
+  for output in "$ARCHIVE" "$EXPORT_DIR" "$ZIP"; do
+    if [ -e "$output" ]; then
+      mv "$output" "$OLD/"
+    fi
+  done
+fi
 
 xcodebuild \
   -project "$ROOT/minimon.xcodeproj" \
@@ -38,12 +81,29 @@ xcodebuild \
 
 APP="$EXPORT_DIR/MiniMon.app"
 
-# Stamp the UTC build date before signing — editing Info.plist afterwards breaks
+# Stamp the build metadata before signing — editing Info.plist afterwards breaks
 # the signature.
-BUILD_DATE=$(date -u +%Y-%m-%d)
-/usr/libexec/PlistBuddy -c "Set :MinimonBuildDate $BUILD_DATE" "$APP/Contents/Info.plist"
+PLIST="$APP/Contents/Info.plist"
+/usr/libexec/PlistBuddy -c "Add :AppBuildDate string $(date -u +%Y-%m-%d)" "$PLIST"
+/usr/libexec/PlistBuddy -c "Add :AppCommit string $COMMIT" "$PLIST"
+/usr/libexec/PlistBuddy -c "Set :CFBundleVersion $BUILD_NUMBER" "$PLIST"
+if [ -n "$PRERELEASE" ]; then
+  /usr/libexec/PlistBuddy -c "Add :AppPrerelease string $PRERELEASE" "$PLIST"
+fi
 
-codesign --force --deep --sign - "$APP"
+codesign --force --deep --sign "$IDENTITY" "$APP"
+codesign --verify --deep --strict "$APP"
+
+if [ -n "$PRERELEASE" ]; then
+  RC_APP="$ROOT/build/rc/MiniMon.app"
+  if [ -e "$RC_APP" ]; then
+    mv "$RC_APP" "$BUILD_DIR/previous-MiniMon.app"
+  fi
+  mv "$APP" "$RC_APP"
+  echo "VERSION=$VERSION-$PRERELEASE"
+  echo "APP=$RC_APP"
+  exit 0
+fi
 
 ditto -c -k --keepParent "$APP" "$ZIP"
 SHA=$(shasum -a 256 "$ZIP" | awk '{print $1}')
