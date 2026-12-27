@@ -78,54 +78,28 @@ final class StatusBarView: NSView {
     }
   }
 
-  /// Keeps the menu reachable while every metric is off: the app icon as a solid
-  /// tile with its three charts cut out. The system tints the template.
+  /// Keeps the menu reachable while every metric is off: the chip with an M from the
+  /// app icon, drawn as lines. The system tints the template.
   static let offIcon: NSImage = {
     let image = NSImage(size: NSSize(width: 22, height: 22), flipped: true) { _ in
       guard let context = NSGraphicsContext.current?.cgContext else { return false }
       func point(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: x, y: y) }
-      let cpu = CGMutablePath()
-      cpu.move(to: point(3, 6.6))
-      cpu.addQuadCurve(to: point(6.1, 5.4), control: point(4.4, 7.2))
-      cpu.addCurve(to: point(9.7, 6.3), control1: point(7.4, 3.8), control2: point(7.9, 7.2))
-      cpu.addCurve(to: point(13.5, 6.6), control1: point(11.5, 5.4), control2: point(12, 6.2))
-      cpu.addCurve(to: point(16.7, 5.3), control1: point(15, 7), control2: point(15.1, 4))
-      cpu.addQuadCurve(to: point(19, 6.4), control: point(18, 6.6))
-      let gpu = CGMutablePath()
-      gpu.move(to: point(3, 10))
-      gpu.addQuadCurve(to: point(5, 10.2), control: point(4, 11.2))
-      gpu.addQuadCurve(to: point(7, 10.1), control: point(6, 9.2))
-      gpu.addLine(to: point(9.7, 10.1))
-      gpu.addCurve(to: point(11.4, 12), control1: point(10.5, 10.1), control2: point(10.1, 12.4))
-      gpu.addQuadCurve(to: point(13.9, 11.2), control: point(13, 12.5))
-      gpu.addCurve(to: point(15.9, 10), control1: point(14.5, 10), control2: point(14.9, 12.6))
-      gpu.addCurve(to: point(19, 10.6), control1: point(16.9, 7.4), control2: point(17.5, 11))
-      let ram = CGMutablePath()
-      ram.move(to: point(3, 15.8))
-      ram.addLine(to: point(19, 15.8))
-
-      // The layer keeps the cut-outs away from whatever the image is drawn on.
-      context.beginTransparencyLayer(auxiliaryInfo: nil)
-      context.setFillColor(.black)
-      context.addPath(CGPath(roundedRect: CGRect(x: 1, y: 1, width: 20, height: 20),
-                             cornerWidth: 4.7, cornerHeight: 4.7, transform: nil))
-      context.fillPath()
-      context.addPath(CGPath(roundedRect: CGRect(x: 3, y: 3, width: 16, height: 16),
-                             cornerWidth: 2.8, cornerHeight: 2.8, transform: nil))
-      context.clip()
-      context.setBlendMode(.destinationOut)
-      context.setLineWidth(1.08)
+      context.setStrokeColor(.black)
+      context.setLineCap(.round)
       context.setLineJoin(.round)
-      for (line, bottom) in [(cpu, 7.9), (gpu, 13.6), (ram, 19)] as [(CGMutablePath, CGFloat)] {
-        context.addPath(line)
-        context.addLine(to: point(19, bottom))
-        context.addLine(to: point(3, bottom))
-        context.closePath()
-        context.fillPath()
-        context.addPath(line)
-        context.strokePath()
+      context.addPath(CGPath(roundedRect: CGRect(x: 2.45, y: 2.45, width: 17.1, height: 17.1),
+                             cornerWidth: 3.255, cornerHeight: 3.255, transform: nil))
+      for pin in [6.192, 11, 15.808] as [CGFloat] {
+        for end in [0.5, 19.5] as [CGFloat] {
+          context.addLines(between: [point(pin, end), point(pin, end + 2)])
+          context.addLines(between: [point(end, pin), point(end + 2, pin)])
+        }
       }
-      context.endTransparencyLayer()
+      context.setLineWidth(1)
+      context.strokePath()
+      context.addLines(between: [point(8.1, 13.9), point(8.1, 8.1), point(11, 12.45), point(13.9, 8.1), point(13.9, 13.9)])
+      context.setLineWidth(1.2)
+      context.strokePath()
       return true
     }
     image.isTemplate = true

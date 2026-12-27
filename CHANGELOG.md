@@ -16,7 +16,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
-- A new app icon with CPU, GPU and memory pressure charts.
+- A new app icon: the letter M in a chip on blue glass. The menu bar shows the same chip when CPU, GPU and RAM are all off.
 - About MiniMon is the first menu row. The CPU, GPU and RAM rows only show readings. Choose what appears in the menu bar in Settings.
 - Settings are grouped into General, Dock, Menu Bar and History.
 - Thin lines divide the graphs when the Dock shows all of them.

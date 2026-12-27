@@ -1,4 +1,4 @@
-<img src="assets/AppIcon.svg" width="96" alt="MiniMon icon with CPU, GPU and memory pressure charts">
+<img src="assets/AppIcon.svg" width="96" alt="MiniMon icon: the letter M in a chip on blue glass">
 
 # MiniMon
 

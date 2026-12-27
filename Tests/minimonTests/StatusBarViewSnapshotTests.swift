@@ -121,7 +121,7 @@ final class StatusBarViewSnapshotTests: XCTestCase {
     }
   }
 
-  func test_offIconIsATemplateTileWithThreeCutOuts() throws {
+  func test_offIconIsATemplateChipWithAnM() throws {
     let icon = StatusBarView.offIcon
     XCTAssertTrue(icon.isTemplate)
     XCTAssertEqual(icon.size, NSSize(width: 22, height: 22))
@@ -130,26 +130,32 @@ final class StatusBarViewSnapshotTests: XCTestCase {
       func alpha(_ x: Double, _ y: Double) -> CGFloat {
         bitmap.colorAt(x: Int(x * Double(scale)), y: Int(y * Double(scale)))?.alphaComponent ?? -1
       }
-      // Tile, margins and the bars between the charts.
-      for (x, y) in [(11.0, 1.0), (1.0, 11.0), (20.5, 11.0), (11.0, 20.5), (11.0, 8.5), (11.0, 14.5)] {
+      // The outline, three pins on every side and the strokes of the letter.
+      for (x, y) in [(9.0, 2.4), (9.0, 19.4), (2.4, 9.0), (19.4, 9.0)] {
         XCTAssertGreaterThan(alpha(x, y), 0.9, "\(x), \(y) @\(scale)x")
       }
-      // The three charts, and the rounded lower corners of the last one.
-      for (x, y) in [(11.0, 7.0), (6.0, 12.0), (16.0, 12.0), (11.0, 17.0), (3.5, 16.0)] {
-        XCTAssertLessThan(alpha(x, y), 0.1, "\(x), \(y) @\(scale)x")
+      for pin in [6.2, 11, 15.6] {
+        for (x, y) in [(pin, 1.0), (pin, 20.5), (1.0, pin), (20.5, pin)] {
+          XCTAssertGreaterThan(alpha(x, y), 0.4, "\(x), \(y) @\(scale)x")
+        }
       }
-      XCTAssertGreaterThan(alpha(3, 18.5), 0.5)
-      XCTAssertLessThan(alpha(0, 0), 0.1)
-
-      // The holes show what is behind the icon and never erase it.
-      let filled = try render(22, scale: scale) {
-        NSColor.white.setFill()
-        NSRect(x: 0, y: 0, width: 22, height: 22).fill()
-        icon.draw(in: NSRect(x: 0, y: 0, width: 22, height: 22))
+      for (x, y) in [(8.1, 11.0), (13.6, 11.0), (11.0, 12.4)] {
+        XCTAssertGreaterThan(alpha(x, y), 0.4, "\(x), \(y) @\(scale)x")
       }
-      let hole = try XCTUnwrap(filled.colorAt(x: 11 * scale, y: 17 * scale)?.usingColorSpace(.sRGB))
-      XCTAssertEqual(hole.alphaComponent, 1)
-      XCTAssertEqual(hole.redComponent, 1, accuracy: 0.01)
+      // Nothing is filled: not the chip, not the corners.
+      for (x, y) in [(0.0, 0.0), (21.5, 21.5), (5.0, 5.0), (11.0, 5.0), (11.0, 8.0), (11.0, 16.0), (5.0, 11.0), (16.5, 11.0)] {
+        XCTAssertLessThan(alpha(x, y), 0.05, "\(x), \(y) @\(scale)x")
+      }
+      guard scale == 2 else { continue }
+      // The letter is 7 x 7 pt in the middle of the chip.
+      var columns = Set<Int>(), rows = Set<Int>()
+      for x in 8..<36 {
+        for y in 8..<36 where (bitmap.colorAt(x: x, y: y)?.alphaComponent ?? 0) > 0.05 {
+          columns.insert(x)
+          rows.insert(y)
+        }
+      }
+      XCTAssertEqual([columns.min(), columns.max(), rows.min(), rows.max()], [15, 28, 15, 28])
     }
   }
 

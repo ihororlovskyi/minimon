@@ -78,7 +78,13 @@ final class ScreenshotTests: XCTestCase {
             (appearance == .darkAqua ? NSColor(white: 0.15, alpha: 1) : NSColor(white: 0.93, alpha: 1)).setFill()
             rect.fill()
             if cells == .allOff {
-              StatusBarView.offIcon.draw(in: rect)
+              // The menu bar tints the template.
+              NSImage(size: size, flipped: false) { rect in
+                StatusBarView.offIcon.draw(in: rect)
+                (appearance == .darkAqua ? NSColor.white : .black).setFill()
+                rect.fill(using: .sourceIn)
+                return true
+              }.draw(in: rect)
             } else {
               view.draw(view.bounds)
             }
