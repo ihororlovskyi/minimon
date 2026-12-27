@@ -5,8 +5,10 @@ USAGE="usage: build-release.sh <version> [--rc <number>]"
 REQUESTED_VERSION="${1:?$USAGE}"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 
-# --rc builds a local release candidate into build/rc without packaging it.
+# --rc builds a local release candidate into build/rc without packaging it. Candidates are
+# signed with one certificate. MINIMON_SIGN_IDENTITY takes another one, or - for ad-hoc.
 PRERELEASE=""
+IDENTITY=-
 if [ "$#" -gt 1 ]; then
   if [ "$#" -ne 3 ] || [ "$2" != --rc ] || ! printf '%s\n' "$3" | grep -Eq '^[1-9][0-9]*$'; then
     echo "$USAGE" >&2
@@ -17,6 +19,17 @@ if [ "$#" -gt 1 ]; then
   if [ -n "$(git -C "$ROOT" status --porcelain)" ]; then
     echo "Commit or remove local changes before building a release candidate." >&2
     exit 1
+  fi
+  # Ihor Orlovskyi Apps, self-signed: only its owner has the key.
+  IDENTITY=${MINIMON_SIGN_IDENTITY:-6F1E8FF369386FA1119416700E2D41F0DDA487DF}
+  if [ "$IDENTITY" != - ]; then
+    case "$(security find-identity -p codesigning)" in
+      *"$IDENTITY"*) ;;
+      *)
+        echo "No certificate $IDENTITY in the keychain. Set MINIMON_SIGN_IDENTITY to yours, or to - for an ad-hoc signature." >&2
+        exit 1
+        ;;
+    esac
   fi
 fi
 COMMIT=$(git -C "$ROOT" rev-parse --short=7 HEAD)
@@ -80,7 +93,8 @@ if [ -n "$PRERELEASE" ]; then
   /usr/libexec/PlistBuddy -c "Add :AppPrerelease string $PRERELEASE" "$PLIST"
 fi
 
-codesign --force --deep --sign - "$APP"
+codesign --force --deep --sign "$IDENTITY" "$APP"
+codesign --verify --deep --strict "$APP"
 
 if [ -n "$PRERELEASE" ]; then
   RC_APP="$ROOT/build/rc/MiniMon.app"
