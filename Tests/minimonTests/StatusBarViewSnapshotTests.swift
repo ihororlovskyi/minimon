@@ -68,7 +68,7 @@ final class StatusBarViewSnapshotTests: XCTestCase {
   /// Reads every combination back from the pixels: equal cells across the whole width,
   /// charts up to the outer edges, rounded corners, and nothing between neighbors.
   func test_everyCombinationDrawsItsCellsInOrder() throws {
-    let full = LoadHistory.Slot(pressure: .critical, cpuUsage: CPUUsage(total: 1, system: 0), gpu: 1)
+    let full = LoadHistory.Slot(pressure: .critical, pressureAmount: 1, cpuUsage: CPUUsage(total: 1, system: 0), gpu: 1)
     let slots = Array(repeating: full, count: 60)
     XCTAssertEqual(MenuBarCells.combinations.count, 27)
     for scale in [1, 2] {

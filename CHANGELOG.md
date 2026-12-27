@@ -18,6 +18,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Changed
 
 - A new app icon: a chart line shaped like the letter M in a chip on blue glass. The menu bar shows the same chip when CPU, GPU and RAM are all off.
+- The height of the RAM chart shows the amount of memory pressure, as in Activity Monitor. It used to be one fixed height for each of Normal, Warning and Critical. The colors stay.
 - About MiniMon is the first menu row. Swap and Uptime are gray, because they only inform.
 - Settings are grouped into General, Dock, Menu Bar and History.
 - Thin lines divide the graphs when the Dock shows all of them.

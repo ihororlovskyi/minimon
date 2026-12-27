@@ -42,9 +42,10 @@ final class ScreenshotTests: XCTestCase {
   private func mockSample(_ i: Int) -> Snapshot {
     let wave = 0.5 + 0.5 * sin(Double(i) / 3)
     let pressure: MemoryPressure = (30...32).contains(i) ? .critical : ((27...36).contains(i) ? .warning : .normal)
+    let amount = pressure == .critical ? 0.85 : (pressure == .warning ? 0.6 : 0.1 + 0.04 * wave)
     return Snapshot(cpuUsage: CPUUsage(total: 0.15 + 0.5 * wave * wave, system: 0.06 + 0.12 * wave),
                     gpu: i > 35 && i < 45 ? 0.3 : 0.75 + 0.2 * wave, ram: 0.59,
-                    memory: MemorySample(pressure: pressure, swapBytes: 0))
+                    memory: MemorySample(pressure: pressure, pressureAmount: amount, swapBytes: 0))
   }
 
   private func mockHistory() -> [LoadHistory.Slot] {

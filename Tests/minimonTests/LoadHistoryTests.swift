@@ -34,6 +34,20 @@ final class LoadHistoryTests: XCTestCase {
     XCTAssertNil(history.columns(minutes: 5).first?.pressure)
   }
 
+  func testPressureAmountKeepsPeaksAndGaps() {
+    XCTAssertEqual([0, 91, 100, 120].map { MemorySample.amount(availablePercent: $0) }, [1, 0.09, 0, 0])
+    var history = LoadHistory()
+    func record(_ amount: Double?, at time: Double) {
+      let memory = MemorySample(pressure: .normal, pressureAmount: amount)
+      history.record(Snapshot(cpu: 0, gpu: 0, ram: 0.5, memory: memory), at: time)
+    }
+    record(0.6, at: 0)
+    record(0.1, at: 4)
+    record(nil, at: 5)
+    record(0, at: 10)
+    XCTAssertEqual(history.columns(minutes: 5).suffix(3).map(\.pressureAmount), [0.6, nil, 0])
+  }
+
   func testPeakWithinSlotAndRealZero() {
     var history = LoadHistory()
     history.record(sample(.warning, gpu: 0.9), at: 0)
@@ -219,9 +233,10 @@ final class HistoryMenuTests: XCTestCase {
   }
 
   func testPaintedChartExtentAndBucketCount() throws {
-    var slots = Array(repeating: LoadHistory.Slot(pressure: .critical, cpuUsage: CPUUsage(total: 1, system: 0.2), gpu: 1, ram: 1), count: 60)
+    var slots = Array(repeating: LoadHistory.Slot(pressure: .critical, pressureAmount: 1,
+                                                  cpuUsage: CPUUsage(total: 1, system: 0.2), gpu: 1, ram: 1), count: 60)
     slots[21] = LoadHistory.Slot()
-    slots[22] = LoadHistory.Slot(pressure: .critical, cpuUsage: CPUUsage(total: 0, system: 0), gpu: 0, ram: 0)
+    slots[22] = LoadHistory.Slot(pressure: .critical, pressureAmount: 0, cpuUsage: CPUUsage(total: 0, system: 0), gpu: 0, ram: 0)
     slots[23] = slots[22] // A flat zero run before the slope back to full load.
     for metric in Preferences.Metric.allCases {
       let row = MetricReadingView(metric)
@@ -261,7 +276,7 @@ final class HistoryMenuTests: XCTestCase {
             }
           } else {
             XCTAssertGreaterThan(ink(x, bottom), 0)
-            if (index == 22 || index == 23) && metric != .ram {
+            if index == 22 || index == 23 {
               // The last zero shares an antialiased slope with the next full sample.
               if index == 22 { XCTAssertEqual(ink(x, bottom - 1), 0) }
               if index == 23 { XCTAssertEqual(ink(x, scale), 0) }
@@ -280,6 +295,35 @@ final class HistoryMenuTests: XCTestCase {
           XCTAssertGreaterThan(ink(left, scale), ink(left, 10 * scale))
         }
       }
+    }
+  }
+
+  func testRAMChartHeightFollowsTheAmountAndColorFollowsTheState() throws {
+    // Warning at 60 %, then normal at 10 %. The state alone does not set the height: normal starts at 40 %.
+    let slots = (0..<60).map { index in
+      LoadHistory.Slot(pressure: index < 30 ? .warning : .normal,
+                       pressureAmount: index < 30 ? 0.6 : (index < 40 ? 0.4 : 0.1))
+    }
+    for scale in [1, 2] {
+      let bitmap = try XCTUnwrap(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 120 * scale,
+        pixelsHigh: 100 * scale, bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true,
+        isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
+      bitmap.size = NSSize(width: 120, height: 100)
+      NSGraphicsContext.saveGraphicsState()
+      NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: bitmap)
+      HistoryChart.draw(.ram, slots: slots, in: NSRect(x: 0, y: 0, width: 120, height: 100), pixel: 1 / CGFloat(scale))
+      NSGraphicsContext.restoreGraphicsState()
+      func color(_ x: Int, _ y: Int) throws -> NSColor {
+        try XCTUnwrap(bitmap.colorAt(x: x * scale, y: y)?.usingColorSpace(.sRGB))
+      }
+      for (x, height, isWarning) in [(20, 60.0, true), (70, 40.0, false), (100, 10.0, false)] {
+        let top = try XCTUnwrap(try (0..<bitmap.pixelsHigh).first { try color(x, $0).greenComponent > 0.2 })
+        XCTAssertEqual(100 - Double(top) / Double(scale), height, accuracy: 1, "\(x) @\(scale)x")
+        let fill = try color(x, bitmap.pixelsHigh - 3 * scale)
+        XCTAssertEqual(fill.redComponent > fill.greenComponent, isWarning, "\(x) @\(scale)x")
+      }
+      // No dark seam where the state changes.
+      for x in 58...61 { XCTAssertGreaterThan(try color(x, bitmap.pixelsHigh - 3 * scale).greenComponent, 0.35) }
     }
   }
 
@@ -523,7 +567,8 @@ final class HistoryMenuTests: XCTestCase {
     let levels: [MemoryPressure?] = [.warning, .normal, .warning, .normal, nil, .critical, nil]
     var history = LoadHistory()
     for (index, level) in levels.enumerated() {
-      let sample = Snapshot(cpu: 0, gpu: nil, ram: 0.78, memory: MemorySample(pressure: level))
+      let memory = MemorySample(pressure: level, pressureAmount: level == nil ? nil : 0.5)
+      let sample = Snapshot(cpu: 0, gpu: nil, ram: 0.78, memory: memory)
       history.record(sample, at: Double(index * 5))
     }
     let row = MetricReadingView(.ram)
@@ -544,24 +589,21 @@ final class HistoryMenuTests: XCTestCase {
         for (index, level) in levels.enumerated() {
           let x = left + (60 - levels.count + index) * 2 * scale + scale
           let rgb = try XCTUnwrap(bitmap.colorAt(x: x, y: 20 * scale)?.usingColorSpace(.sRGB))
-          let height: Int
           switch level {
           case .normal:
-            height = 9
             XCTAssertGreaterThan(rgb.greenComponent, rgb.redComponent)
           case .warning:
-            height = 15
             XCTAssertGreaterThan(rgb.redComponent, rgb.greenComponent)
             XCTAssertGreaterThan(rgb.greenComponent, rgb.blueComponent * 2)
           case .critical:
-            height = 20
             XCTAssertGreaterThan(rgb.redComponent, rgb.greenComponent * 3)
-          case nil: height = 0
+          case nil: break
           }
           let painted = (scale..<(21 * scale)).filter {
             bitmap.colorAt(x: x, y: $0)!.usingColorSpace(.sRGB)!.redComponent > 0
           }
-          XCTAssertEqual(painted.count, height * scale)
+          // The state sets only the color.
+          XCTAssertEqual(painted.count, level == nil ? 0 : 10 * scale)
         }
       }
     }

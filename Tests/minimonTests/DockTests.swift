@@ -119,7 +119,7 @@ final class DockTests: XCTestCase {
 
   func testCPUAndRAMReachEveryEdgeAtDockSizes() throws {
     let sample = Snapshot(cpuUsage: CPUUsage(total: 1, system: 0.5), gpu: nil, ram: 0.5)
-    let slots = Array(repeating: LoadHistory.Slot(pressure: .critical, cpuUsage: sample.cpuUsage), count: 60)
+    let slots = Array(repeating: LoadHistory.Slot(pressure: .critical, pressureAmount: 1, cpuUsage: sample.cpuUsage), count: 60)
     for size in [16, 24, 32, 48, 64, 128] {
       for scale in [1, 2] {
         let pixels = size * scale
@@ -156,7 +156,7 @@ final class DockTests: XCTestCase {
 
   func testAllStacksThreeChartsWithoutSeams() throws {
     let sample = Snapshot(cpuUsage: CPUUsage(total: 1, system: 0), gpu: 1, ram: 0.5,
-                          memory: MemorySample(pressure: .critical))
+                          memory: MemorySample(pressure: .critical, pressureAmount: 1))
     var history = LoadHistory()
     for i in 0..<60 { history.record(sample, at: Double(i * 5)) }
     let slots = history.columns(minutes: 5)
@@ -261,7 +261,8 @@ final class DockTests: XCTestCase {
     let now = Snapshot(cpu: 0, gpu: 0, ram: 0.78, memory: MemorySample(pressure: .normal))
     for i in 0..<60 where i != 30 {
       let level: MemoryPressure = i == 0 ? .critical : (i == 20 ? .warning : .normal)
-      history.record(Snapshot(cpu: 0, gpu: 0, ram: 0.78, memory: MemorySample(pressure: level)), at: Double(i * 5))
+      let memory = MemorySample(pressure: level, pressureAmount: level == .normal ? 0.1 : 1)
+      history.record(Snapshot(cpu: 0, gpu: 0, ram: 0.78, memory: memory), at: Double(i * 5))
     }
     let reading = DockReading(metric: .ram, snapshot: now, slots: history.columns(minutes: 5))
     XCTAssertEqual(reading.pressure, .normal)
@@ -286,7 +287,7 @@ final class DockTests: XCTestCase {
 
   func testRAMColorUsesPressureAndDoesNotLeakIntoCPUOrGPU() throws {
     @MainActor func render(_ metric: Preferences.Metric, _ level: MemoryPressure?) throws -> Data {
-      let sample = Snapshot(cpu: 1, gpu: 1, ram: 0.98, memory: MemorySample(pressure: level))
+      let sample = Snapshot(cpu: 1, gpu: 1, ram: 0.98, memory: MemorySample(pressure: level, pressureAmount: 0.5))
       let view = DockMetricView(readings: [DockReading(metric: metric, snapshot: sample)])
       XCTAssertTrue(view.accessibilityLabel()?.contains(view.readings[0].value) == true)
       let bitmap = try XCTUnwrap(view.bitmapImageRepForCachingDisplay(in: view.bounds))

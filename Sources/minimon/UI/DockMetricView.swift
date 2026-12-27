@@ -21,13 +21,14 @@ struct DockReading: Equatable {
     }
     percent = value.map { Int(($0 * 100).rounded()) }
     let samples = slots.isEmpty
-      ? [LoadHistory.Slot(pressure: pressure, cpuUsage: snapshot?.cpuUsage, gpu: snapshot?.gpu)]
+      ? [LoadHistory.Slot(pressure: pressure, pressureAmount: snapshot?.memory.pressureAmount,
+                          cpuUsage: snapshot?.cpuUsage, gpu: snapshot?.gpu)]
       : slots
     // Store only the selected series, so unrelated changes do not redraw the Dock.
     switch metric {
     case .cpu: history = samples.map { LoadHistory.Slot(cpuUsage: $0.cpuUsage) }
     case .gpu: history = samples.map { LoadHistory.Slot(gpu: $0.gpu) }
-    case .ram: history = samples.map { LoadHistory.Slot(pressure: $0.pressure) }
+    case .ram: history = samples.map { LoadHistory.Slot(pressure: $0.pressure, pressureAmount: $0.pressureAmount) }
     }
     breakdown = metric == .cpu ? snapshot?.cpuUsage?.breakdown : nil
   }
@@ -36,7 +37,7 @@ struct DockReading: Equatable {
   var value: String { percent.map { "\($0)%" } ?? "N/A" }
 
   var hasData: Bool {
-    history.contains { $0.cpuUsage != nil || $0.gpu != nil || $0.pressure != nil }
+    history.contains { $0.cpuUsage != nil || $0.gpu != nil || ($0.pressure != nil && $0.pressureAmount != nil) }
   }
 
   var accessibilityLabel: String {
