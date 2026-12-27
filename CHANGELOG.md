@@ -6,7 +6,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
-## [0.0.11] — not released yet
+## [0.0.11] — 2026-12-27
 
 ### Added
 
@@ -190,7 +190,8 @@ Initial release.
 - `scripts/update-cask.sh` — bumps `version` / `sha256` in the tap cask.
 - Homebrew tap at [`ihororlovskyi/homebrew-tap`](https://github.com/ihororlovskyi/homebrew-tap), installable via `brew install --cask chipbar`.
 
-[Unreleased]: https://github.com/ihororlovskyi/minimon/compare/v0.0.10...HEAD
+[Unreleased]: https://github.com/ihororlovskyi/minimon/compare/v0.0.11...HEAD
+[0.0.11]: https://github.com/ihororlovskyi/minimon/compare/v0.0.10...v0.0.11
 [0.0.10]: https://github.com/ihororlovskyi/minimon/compare/v0.0.9...v0.0.10
 [0.0.9]: https://github.com/ihororlovskyi/minimon/compare/v0.0.8...v0.0.9
 [0.0.8]: https://github.com/ihororlovskyi/minimon/compare/v0.0.7...v0.0.8
