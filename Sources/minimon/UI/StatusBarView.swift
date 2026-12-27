@@ -85,7 +85,7 @@ final class StatusBarView: NSView {
       context.setLineCap(.round)
       context.setLineJoin(.round)
       context.addPath(CGPath(roundedRect: CGRect(x: 2.45, y: 2.45, width: 17.1, height: 17.1),
-                             cornerWidth: 3.255, cornerHeight: 3.255, transform: nil))
+                             cornerWidth: 3.25, cornerHeight: 3.25, transform: nil))
       for pin in [6.192, 11, 15.808] as [CGFloat] {
         for end in [0.5, 19.5] as [CGFloat] {
           context.addLines(between: [point(pin, end), point(pin, end + 2)])
@@ -94,7 +94,21 @@ final class StatusBarView: NSView {
       }
       context.setLineWidth(1)
       context.strokePath()
-      context.addLines(between: [point(8.1, 13.9), point(8.1, 8.1), point(11, 12.45), point(13.9, 8.1), point(13.9, 13.9)])
+      // The letter is a chart line, 15.2 x 9 pt with its stroke. AppIcon.svg has the same path.
+      context.translateBy(x: 11, y: 11)
+      context.move(to: point(-7, 0))
+      context.addLine(to: point(-6.37, 0))
+      context.addCurve(to: point(-5.53, 1.721), control1: point(-5.84, 0), control2: point(-6.15, 1.721))
+      context.addCurve(to: point(-4.3, 3.9), control1: point(-4.73, 1.721), control2: point(-5.15, 3.9))
+      context.addCurve(to: point(-3.59, 2.528), control1: point(-3.83, 3.9), control2: point(-3.76, 3.443))
+      context.addLine(to: point(-2.47, -3.9))
+      context.addLine(to: point(0, 0.834))
+      context.addLine(to: point(2.47, -3.9))
+      context.addLine(to: point(3.59, 2.528))
+      context.addCurve(to: point(4.3, 3.9), control1: point(3.76, 3.443), control2: point(3.83, 3.9))
+      context.addCurve(to: point(5.53, 1.721), control1: point(5.15, 3.9), control2: point(4.73, 1.721))
+      context.addCurve(to: point(6.37, 0), control1: point(6.15, 1.721), control2: point(5.84, 0))
+      context.addLine(to: point(7, 0))
       context.setLineWidth(1.2)
       context.strokePath()
       return true

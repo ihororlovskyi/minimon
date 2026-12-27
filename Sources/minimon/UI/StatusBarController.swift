@@ -205,11 +205,15 @@ final class StatusBarController: NSObject {
     }
     let shown = preferences.isEnabled ? cells : .hidden
     statusView.update(cells: shown)
-    statusItem?.button?.image = !preferences.isEnabled ? StatusBarView.disabledIcon
+    statusImage = !preferences.isEnabled ? StatusBarView.disabledIcon
       : shown.visible.isEmpty ? StatusBarView.offIcon : nil
+    statusItem?.button?.image = statusImage
     updateStatusAccessibility()
     resizeStatusItem()
   }
+
+  /// The icon last given to the status item. Without one the metrics are visible.
+  private(set) var statusImage: NSImage?
 
   /// The width last given to the status item.
   private(set) var statusWidth: CGFloat = 0

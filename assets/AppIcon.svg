@@ -97,14 +97,14 @@
       <rect x=".5" y=".5" width="144" height="144" rx="32.05" fill="none" stroke="url(#edge)" stroke-width="1.2" filter="url(#fine)"/>
       <path d="M16.5 20.5 C20 12 30 8.4 46 8.2 C38 10.5 28 14.5 16.5 20.5Z" fill="#fff" stroke="#fff" stroke-width="1.6" stroke-linejoin="round" filter="url(#shine)"/>
       <path d="M116 137.5 C124 134.5 130 130 134 125.5 C132 132 126 136.5 116 137.5Z" fill="#fff" stroke="#fff" stroke-width="1.6" stroke-linejoin="round" filter="url(#shine)"/>
-      <!-- The sign is 123.2 x 123.2 pt, its outline 4.125 pt, the letter 38 x 38 pt with a 5.5 pt stroke. -->
+      <!-- The sign is 123.2 x 123.2 pt, its outline 4.125 pt, the letter 85.12 x 50.4 pt with a 6.72 pt stroke. -->
       <g filter="url(#relief)" fill="none" stroke="#000" stroke-linecap="round" stroke-linejoin="round">
         <g stroke-width="4.125">
-          <rect x="23.88" y="23.88" width="97.24" height="97.24" rx="18.97"/>
+          <rect x="23.88" y="23.88" width="97.24" height="97.24" rx="18.2"/>
           <path d="M45.57 12.96V22.5 M72.5 12.96V22.5 M99.43 12.96V22.5 M45.57 122.5V132.04 M72.5 122.5V132.04 M99.43 122.5V132.04"/>
           <path d="M12.96 45.57H22.5 M12.96 72.5H22.5 M12.96 99.43H22.5 M122.5 45.57H132.04 M122.5 72.5H132.04 M122.5 99.43H132.04"/>
         </g>
-        <path d="M56.25 88.75V56.25L72.5 80.625L88.75 56.25V88.75" stroke-width="5.5"/>
+        <path transform="translate(72.5 72.5) scale(5.6)" d="M-7 0H-6.37C-5.84 0 -6.15 1.721 -5.53 1.721C-4.73 1.721 -5.15 3.9 -4.3 3.9C-3.83 3.9 -3.76 3.443 -3.59 2.528L-2.47 -3.9L0 .834L2.47 -3.9L3.59 2.528C3.76 3.443 3.83 3.9 4.3 3.9C5.15 3.9 4.73 1.721 5.53 1.721C6.15 1.721 5.84 0 6.37 0H7" stroke-width="1.2"/>
       </g>
     </g>
   </g>

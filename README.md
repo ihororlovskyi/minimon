@@ -1,4 +1,4 @@
-<img src="assets/AppIcon.svg" width="96" alt="MiniMon icon: the letter M in a chip on blue glass">
+<img src="assets/AppIcon.svg" width="96" alt="MiniMon icon: a chart line shaped like the letter M in a chip on blue glass">
 
 # MiniMon
 

@@ -136,23 +136,23 @@ final class StatusBarViewSnapshotTests: XCTestCase {
           XCTAssertGreaterThan(alpha(x, y), 0.4, "\(x), \(y) @\(scale)x")
         }
       }
-      for (x, y) in [(8.1, 11.0), (13.6, 11.0), (11.0, 12.4)] {
+      for (x, y) in [(4.5, 11.0), (17.0, 11.0), (7.5, 13.0), (14.0, 13.0), (11.0, 11.4), (8.5, 8.0), (13.0, 8.0)] {
         XCTAssertGreaterThan(alpha(x, y), 0.4, "\(x), \(y) @\(scale)x")
       }
       // Nothing is filled: not the chip, not the corners.
-      for (x, y) in [(0.0, 0.0), (21.5, 21.5), (5.0, 5.0), (11.0, 5.0), (11.0, 8.0), (11.0, 16.0), (5.0, 11.0), (16.5, 11.0)] {
+      for (x, y) in [(0.0, 0.0), (21.5, 21.5), (5.0, 5.0), (11.0, 5.0), (11.0, 8.0), (11.0, 16.0), (4.5, 8.0), (16.5, 8.0)] {
         XCTAssertLessThan(alpha(x, y), 0.05, "\(x), \(y) @\(scale)x")
       }
       guard scale == 2 else { continue }
-      // The letter is 7 x 7 pt in the middle of the chip.
+      // The letter is 15.2 x 9 pt in the middle of the chip.
       var columns = Set<Int>(), rows = Set<Int>()
-      for x in 8..<36 {
-        for y in 8..<36 where (bitmap.colorAt(x: x, y: y)?.alphaComponent ?? 0) > 0.05 {
+      for x in 6..<38 {
+        for y in 12..<32 where (bitmap.colorAt(x: x, y: y)?.alphaComponent ?? 0) > 0.05 {
           columns.insert(x)
           rows.insert(y)
         }
       }
-      XCTAssertEqual([columns.min(), columns.max(), rows.min(), rows.max()], [15, 28, 15, 28])
+      XCTAssertEqual([columns.min(), columns.max(), rows.min(), rows.max()], [6, 37, 13, 30])
     }
   }
 

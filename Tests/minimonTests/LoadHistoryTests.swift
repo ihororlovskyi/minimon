@@ -792,6 +792,32 @@ final class HistoryMenuTests: XCTestCase {
     }
   }
 
+  func testMenuBarIconFollowsEnabledAndTheChosenMetrics() throws {
+    for cells in [MenuBarCells.allCharts, MenuBarCells(cpu: .off, gpu: .value, ram: .off), .allOff] {
+      let suite = UUID().uuidString
+      let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+      defer { defaults.removePersistentDomain(forName: suite) }
+      let prefs = Preferences(defaults: defaults)
+      for metric in Preferences.Metric.allCases { prefs.setMenuBarMode(cells[metric], for: metric) }
+      let controller = StatusBarController(preferences: prefs, present: { _ in }) { _ in }
+      func assertShown(_ controller: StatusBarController, _ enabled: Bool) {
+        XCTAssertIdentical(controller.statusImage,
+                           !enabled ? StatusBarView.disabledIcon : cells == .allOff ? StatusBarView.offIcon : nil)
+        XCTAssertEqual(controller.statusView.cells, enabled ? cells : .hidden)
+        XCTAssertEqual(controller.statusWidth, StatusBarView.length(for: enabled ? cells : .hidden))
+        XCTAssertEqual(controller.enabledItem.state, enabled ? .on : .off)
+        XCTAssertEqual(prefs.menuBarCells, cells)
+      }
+      assertShown(controller, true)
+      for enabled in [false, true, false] {
+        controller.menu.performActionForItem(at: 2)
+        assertShown(controller, enabled)
+      }
+      // The next launch reads the same state.
+      assertShown(StatusBarController(preferences: Preferences(defaults: defaults), present: { _ in }) { _ in }, false)
+    }
+  }
+
   func testMenuPreservesActionsAndSeparatesPressureFromRAM() throws {
     let suite = UUID().uuidString
     let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
