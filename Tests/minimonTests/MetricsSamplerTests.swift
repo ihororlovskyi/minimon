@@ -64,27 +64,30 @@ extension MetricsSamplerTests {
   }
 
   func test_cpuAfterAPauseLeavesOutThePause() async throws {
-    var ticks = [
-      CPUTicks(user: 0, system: 0, idle: 0, nice: 0),
-      CPUTicks(user: 10, system: 0, idle: 90, nice: 0),
-      // The pause was fully busy.
-      CPUTicks(user: 110, system: 0, idle: 90, nice: 0),
-      CPUTicks(user: 130, system: 0, idle: 170, nice: 0),
-    ]
-    let cpu = CPUReader { ticks.isEmpty ? nil : ticks.removeFirst() }
-    let sampler = MetricsSampler(cpu: cpu, gpu: MockGPUReader(samples: { 0 }), ram: MockReader(value: 0),
-                                 initialInterval: 0.5)
-    let task = Task { try await sampler.start() }
-    var iter = sampler.snapshots.makeAsyncIterator()
-    var received: [Double?] = []
-    for _ in 0..<2 { received.append(await iter.next()?.cpu) }
-    await sampler.setPaused(true)
-    try await Task.sleep(for: .milliseconds(100))
-    await sampler.setPaused(false)
-    for _ in 0..<2 { received.append(await iter.next()?.cpu) }
-    await sampler.stop()
-    task.cancel()
-    XCTAssertEqual(received, [nil, 0.1, nil, 0.2])
+    // Without a delay the loop may not notice the pause.
+    for delay in [0, 100] {
+      var ticks = [
+        CPUTicks(user: 0, system: 0, idle: 0, nice: 0),
+        CPUTicks(user: 10, system: 0, idle: 90, nice: 0),
+        // The pause was fully busy.
+        CPUTicks(user: 110, system: 0, idle: 90, nice: 0),
+        CPUTicks(user: 130, system: 0, idle: 170, nice: 0),
+      ]
+      let cpu = CPUReader { ticks.isEmpty ? nil : ticks.removeFirst() }
+      let sampler = MetricsSampler(cpu: cpu, gpu: MockGPUReader(samples: { 0 }), ram: MockReader(value: 0),
+                                   initialInterval: 0.5)
+      let task = Task { try await sampler.start() }
+      var iter = sampler.snapshots.makeAsyncIterator()
+      var received: [Double?] = []
+      for _ in 0..<2 { received.append(await iter.next()?.cpu) }
+      await sampler.setPaused(true)
+      if delay > 0 { try await Task.sleep(for: .milliseconds(delay)) }
+      await sampler.setPaused(false)
+      for _ in 0..<2 { received.append(await iter.next()?.cpu) }
+      await sampler.stop()
+      task.cancel()
+      XCTAssertEqual(received, [nil, 0.1, nil, 0.2], "\(delay) ms")
+    }
   }
 }
 

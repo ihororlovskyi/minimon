@@ -12,6 +12,8 @@ actor MetricsSampler {
   private var sleepTask: Task<Void, Never>?
   private var running = false
   private var isPaused: Bool
+  /// The first CPU delta after a pause covers the pause itself.
+  private var dropsNextCPUReading = false
 
   /// Stream of snapshots. Single-subscriber.
   nonisolated let snapshots: AsyncStream<Snapshot>
@@ -31,18 +33,16 @@ actor MetricsSampler {
 
   func start() async throws {
     running = true
-    var resumed = false
     while running {
       if isPaused {
         // `setPaused` ends the sleep.
         await sleepWithCancellation(seconds: 3600)
-        resumed = true
         continue
       }
       let usage = cpu.sample()
-      // The first CPU delta after a pause covers the pause itself.
-      let snap = Snapshot(cpuUsage: resumed ? nil : usage, gpu: gpu.sample(), ram: ram.sample(), memory: memory())
-      resumed = false
+      let snap = Snapshot(cpuUsage: dropsNextCPUReading ? nil : usage, gpu: gpu.sample(), ram: ram.sample(),
+                          memory: memory())
+      dropsNextCPUReading = false
       continuation.yield(snap)
       await sleepWithCancellation(seconds: intervalSeconds)
     }
@@ -51,6 +51,7 @@ actor MetricsSampler {
   func setPaused(_ paused: Bool) {
     guard paused != isPaused else { return }
     isPaused = paused
+    if !paused { dropsNextCPUReading = true }
     sleepTask?.cancel()
   }
 
