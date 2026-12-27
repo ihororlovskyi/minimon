@@ -151,12 +151,17 @@ final class StatusBarController: NSObject {
     }
   }
 
+  /// The VoiceOver label last given to the status item.
+  private(set) var statusLabel = ""
+
   private func updateStatusAccessibility() {
-    guard preferences.isEnabled else {
-      statusItem?.button?.setAccessibilityLabel(ukrainian ? "MiniMon, вимкнено" : "MiniMon, off")
-      return
-    }
-    guard let snapshot = latestSnapshot else { return }
+    statusLabel = statusDescription()
+    statusItem?.button?.setAccessibilityLabel(statusLabel)
+  }
+
+  private func statusDescription() -> String {
+    guard preferences.isEnabled else { return ukrainian ? "MiniMon, вимкнено" : "MiniMon, off" }
+    guard let snapshot = latestSnapshot else { return "MiniMon" }
     let cells = preferences.menuBarCells
     var labels = ["MiniMon"]
     if cells.cpu != .off { labels.append("CPU \(snapshot.cpu.map(percent) ?? "Unavailable")") }
@@ -164,7 +169,7 @@ final class StatusBarController: NSObject {
     if cells.ram != .off {
       labels.append("RAM \(snapshot.ram.map(percent) ?? "Unavailable") used, memory pressure \(snapshot.memory.pressure?.label ?? "Unavailable")")
     }
-    statusItem?.button?.setAccessibilityLabel(labels.joined(separator: ", "))
+    return labels.joined(separator: ", ")
   }
 
   private func refreshSwapReading() {

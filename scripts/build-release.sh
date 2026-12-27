@@ -6,7 +6,7 @@ REQUESTED_VERSION="${1:?$USAGE}"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 
 # --rc builds a local release candidate into build/rc without packaging it. Candidates are
-# signed with one certificate. MINIMON_SIGN_IDENTITY takes another one, or - for ad-hoc.
+# signed with one certificate, so macOS sees one app from candidate to candidate.
 PRERELEASE=""
 IDENTITY=-
 if [ "$#" -gt 1 ]; then
@@ -21,16 +21,14 @@ if [ "$#" -gt 1 ]; then
     exit 1
   fi
   # Ihor Orlovskyi Apps, self-signed: only its owner has the key.
-  IDENTITY=${MINIMON_SIGN_IDENTITY:-6F1E8FF369386FA1119416700E2D41F0DDA487DF}
-  if [ "$IDENTITY" != - ]; then
-    case "$(security find-identity -p codesigning)" in
-      *"$IDENTITY"*) ;;
-      *)
-        echo "No certificate $IDENTITY in the keychain. Set MINIMON_SIGN_IDENTITY to yours, or to - for an ad-hoc signature." >&2
-        exit 1
-        ;;
-    esac
-  fi
+  IDENTITY=6F1E8FF369386FA1119416700E2D41F0DDA487DF
+  case "$(security find-identity -p codesigning)" in
+    *"$IDENTITY"*) ;;
+    *)
+      echo "No certificate $IDENTITY in the keychain." >&2
+      exit 1
+      ;;
+  esac
 fi
 COMMIT=$(git -C "$ROOT" rev-parse --short=7 HEAD)
 # CFBundleVersion only has to grow, also between two candidates of one commit.

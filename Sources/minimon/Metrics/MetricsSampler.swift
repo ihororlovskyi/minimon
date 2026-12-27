@@ -31,13 +31,18 @@ actor MetricsSampler {
 
   func start() async throws {
     running = true
+    var resumed = false
     while running {
       if isPaused {
         // `setPaused` ends the sleep.
         await sleepWithCancellation(seconds: 3600)
+        resumed = true
         continue
       }
-      let snap = Snapshot(cpuUsage: cpu.sample(), gpu: gpu.sample(), ram: ram.sample(), memory: memory())
+      let usage = cpu.sample()
+      // The first CPU delta after a pause covers the pause itself.
+      let snap = Snapshot(cpuUsage: resumed ? nil : usage, gpu: gpu.sample(), ram: ram.sample(), memory: memory())
+      resumed = false
       continuation.yield(snap)
       await sleepWithCancellation(seconds: intervalSeconds)
     }

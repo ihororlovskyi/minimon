@@ -799,13 +799,15 @@ final class HistoryMenuTests: XCTestCase {
       defer { defaults.removePersistentDomain(forName: suite) }
       let prefs = Preferences(defaults: defaults)
       for metric in Preferences.Metric.allCases { prefs.setMenuBarMode(cells[metric], for: metric) }
-      let controller = StatusBarController(preferences: prefs, present: { _ in }) { _ in }
+      let english = Locale(identifier: "en")
+      let controller = StatusBarController(preferences: prefs, locale: english, present: { _ in }) { _ in }
       func assertShown(_ controller: StatusBarController, _ enabled: Bool) {
         XCTAssertIdentical(controller.statusImage,
                            !enabled ? StatusBarView.disabledIcon : cells == .allOff ? StatusBarView.offIcon : nil)
         XCTAssertEqual(controller.statusView.cells, enabled ? cells : .hidden)
         XCTAssertEqual(controller.statusWidth, StatusBarView.length(for: enabled ? cells : .hidden))
         XCTAssertEqual(controller.enabledItem.state, enabled ? .on : .off)
+        XCTAssertEqual(controller.statusLabel, enabled ? "MiniMon" : "MiniMon, off")
         XCTAssertEqual(prefs.menuBarCells, cells)
       }
       assertShown(controller, true)
@@ -814,7 +816,8 @@ final class HistoryMenuTests: XCTestCase {
         assertShown(controller, enabled)
       }
       // The next launch reads the same state.
-      assertShown(StatusBarController(preferences: Preferences(defaults: defaults), present: { _ in }) { _ in }, false)
+      assertShown(StatusBarController(preferences: Preferences(defaults: defaults), locale: english,
+                                      present: { _ in }) { _ in }, false)
     }
   }
 
