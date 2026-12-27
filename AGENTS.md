@@ -10,8 +10,8 @@ app is in `Sources/minimon`, the tests in `Tests/minimonTests`.
 1. Change project settings and the version (always `0.0.N`) in `project.yml`, then run
    `xcodegen generate` and commit `minimon.xcodeproj` too: CI and the release build use the tracked
    project.
-1. A pushed `v*` tag publishes a release and updates the Homebrew cask, so push a tag only when the user
-   asks.
+1. A pushed `v*` tag publishes a release with the notes of its version from `CHANGELOG.md` and updates
+   the Homebrew cask, so push a tag only when the user asks.
 
 ## Git and replies
 
