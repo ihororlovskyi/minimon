@@ -7,8 +7,9 @@ app is in `Sources/minimon`, the tests in `Tests/minimonTests`.
 
 1. Before a commit run what CI runs: `python3 scripts/test-installer.py -v` and
    `xcodebuild test -project minimon.xcodeproj -scheme minimon -destination 'platform=macOS,arch=arm64'`.
-1. Change project settings and the version in `project.yml`, then run `xcodegen generate` and commit
-   `minimon.xcodeproj` too: CI and the release build use the tracked project.
+1. Change project settings and the version (always `0.0.N`) in `project.yml`, then run
+   `xcodegen generate` and commit `minimon.xcodeproj` too: CI and the release build use the tracked
+   project.
 1. A pushed `v*` tag publishes a release and updates the Homebrew cask, so push a tag only when the user
    asks.
 
