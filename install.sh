@@ -15,8 +15,9 @@ require 'tmpdir'
 USAGE = <<~HELP
   Usage: sh install.sh [install [VERSION] | update | uninstall | --help]
     install           Install latest if missing or newer (default).
+                      It also replaces a release candidate of the same number.
     install v0.0.8    Install that exact version (also accepts 0.0.8).
-    update            Install latest if missing or newer.
+    update            Same as install without a version.
     uninstall         Remove only MiniMon.app. Keep settings and permissions.
 
   Quit MiniMon first. Open it from Applications after installing.
@@ -187,6 +188,12 @@ rescue SystemCallError => error
   warn "Could not remove the temporary folder #{dir} (#{error.message}). Delete it by hand."
 end
 
+# A local release candidate carries the number of its stable release and is older than it.
+def candidate?
+  plist = File.join(APP, 'Contents/Info.plist')
+  Open3.capture3('/usr/bin/plutil', '-extract', 'AppPrerelease', 'raw', plist).last.success?
+end
+
 def installation
   version = bundle_version(APP)
   return unless version
@@ -235,7 +242,8 @@ def main
       return
     end
     version, url, digest = release(tmp, requested)
-    if !requested && current && (current.split('.').map(&:to_i) <=> version.split('.').map(&:to_i)) >= 0
+    order = current && (current.split('.').map(&:to_i) <=> version.split('.').map(&:to_i))
+    if !requested && current && (order > 0 || (order == 0 && !candidate?))
       # Finish a rename that failed during an earlier update.
       unless File.basename(APP) == NAME
         check_destination(original)

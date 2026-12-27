@@ -15,19 +15,29 @@ enum MemoryPressure: UInt32, Sendable {
 
 struct MemorySample: Equatable, Sendable {
   var pressure: MemoryPressure?
+  /// 0...1, the height of the memory pressure graph in Activity Monitor.
+  var pressureAmount: Double?
   var swapBytes: UInt64?
 
   static func read() -> Self {
     var level: UInt32 = 0
+    var available: UInt32 = 0
     var swap = xsw_usage()
     var levelSize = MemoryLayout.size(ofValue: level)
+    var availableSize = MemoryLayout.size(ofValue: available)
     var swapSize = MemoryLayout.size(ofValue: swap)
     let hasLevel = sysctlbyname("kern.memorystatus_vm_pressure_level", &level, &levelSize, nil, 0) == 0
+    let hasAvailable = sysctlbyname("kern.memorystatus_level", &available, &availableSize, nil, 0) == 0
     let hasSwap = sysctlbyname("vm.swapusage", &swap, &swapSize, nil, 0) == 0
     return Self(
       pressure: hasLevel && levelSize == MemoryLayout<UInt32>.size ? MemoryPressure(rawValue: level) : nil,
+      pressureAmount: hasAvailable && availableSize == MemoryLayout<UInt32>.size ? amount(availablePercent: available) : nil,
       swapBytes: hasSwap && swapSize == MemoryLayout<xsw_usage>.size ? swap.xsu_used : nil
     )
+  }
+
+  static func amount(availablePercent: UInt32) -> Double {
+    Double(100 - min(100, availablePercent)) / 100
   }
 }
 
@@ -36,6 +46,7 @@ struct MemorySample: Equatable, Sendable {
 struct LoadHistory {
   struct Slot: Equatable {
     var pressure: MemoryPressure?
+    var pressureAmount: Double?
     var cpuUsage: CPUUsage?
     var cpu: Double? { cpuUsage?.total }
     var gpu: Double?
@@ -43,6 +54,7 @@ struct LoadHistory {
 
     mutating func keepPeaks(of other: Slot) {
       if let level = other.pressure, level.rawValue > (pressure?.rawValue ?? 0) { pressure = level }
+      if let value = other.pressureAmount { pressureAmount = max(value, pressureAmount ?? value) }
       // Keep the entire winning sample. Independent maxima can exceed the actual peak.
       if let usage = other.cpuUsage, usage.total > (cpu ?? -1) { cpuUsage = usage }
       if let value = other.gpu { gpu = max(value, gpu ?? value) }
@@ -67,7 +79,8 @@ struct LoadHistory {
     }
     lastBucket = bucket
     recorded[Self.capacity - 1].keepPeaks(of: Slot(
-      pressure: sample.memory.pressure, cpuUsage: sample.cpuUsage, gpu: sample.gpu, ram: sample.ram))
+      pressure: sample.memory.pressure, pressureAmount: sample.memory.pressureAmount,
+      cpuUsage: sample.cpuUsage, gpu: sample.gpu, ram: sample.ram))
   }
 
   func columns(minutes: Int) -> [Slot] {

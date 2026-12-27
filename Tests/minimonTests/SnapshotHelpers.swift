@@ -2,20 +2,43 @@ import AppKit
 import XCTest
 @testable import minimon
 
+extension MenuBarCells {
+  static let allValues = MenuBarCells(cpu: .value, gpu: .value, ram: .value)
+  static let allCharts = MenuBarCells(cpu: .chart, gpu: .chart, ram: .chart)
+  static let allOff = MenuBarCells(cpu: .off, gpu: .off, ram: .off)
+  static let combinations = MenuBarMode.allCases.flatMap { cpu in
+    MenuBarMode.allCases.flatMap { gpu in MenuBarMode.allCases.map { MenuBarCells(cpu: cpu, gpu: gpu, ram: $0) } }
+  }
+}
+
+extension StatusBarView {
+  /// The width the view gets in the menu bar: the system keeps 8 pt on each side of the item.
+  static func span(for cells: MenuBarCells) -> CGFloat { length(for: cells) + 16 }
+}
+
+extension StatusBarController {
+  /// Picks a mode the way a click in Settings does.
+  func choose(_ mode: MenuBarMode, for metric: Preferences.Metric) {
+    let picker = menuBarPickers[Preferences.Metric.allCases.firstIndex(of: metric)!]
+    picker.selectItem(at: MenuBarMode.allCases.firstIndex(of: mode)!)
+    XCTAssertTrue(picker.sendAction(picker.action, to: picker.target))
+  }
+}
+
 enum SnapshotHelpers {
   static let scale: CGFloat = 2
   static let height: CGFloat = 22
 
   @MainActor
-  static func render(visibility: MetricVisibility, snapshot: Snapshot, scale: CGFloat = 2) -> NSBitmapImageRep {
+  static func render(cells: MenuBarCells, snapshot: Snapshot, scale: CGFloat = 2) -> NSBitmapImageRep {
     let view = StatusBarView(frame: .zero)
     // Manual offscreen drawing must resolve dynamic colors in the reference appearance.
     let appearance = NSAppearance(named: .darkAqua)!
     view.appearance = appearance
-    view.update(visibility: visibility)
+    view.update(cells: cells)
     view.update(with: snapshot)
 
-    let width = view.intrinsicContentSize.width
+    let width = StatusBarView.span(for: cells)
     view.frame = NSRect(x: 0, y: 0, width: width, height: height)
     let pixelsWide = Int((width * scale).rounded())
     let pixelsHigh = Int((height * scale).rounded())
@@ -71,25 +94,19 @@ enum SnapshotHelpers {
 
   @MainActor
   static func assertSnapshot(
-    visibility: MetricVisibility,
+    cells: MenuBarCells,
     snapshot: Snapshot,
     named name: String,
     file: StaticString = #file,
     line: UInt = #line
   ) throws {
-    let bitmap = render(visibility: visibility, snapshot: snapshot)
+    let bitmap = render(cells: cells, snapshot: snapshot)
     guard let actualData = bitmap.representation(using: .png, properties: [:]) else {
       XCTFail("failed to encode actual PNG for \(name)", file: file, line: line)
       return
     }
 
-    // macOS 15.8.3 differs at 3–9 glyph-edge pixels in these fractional-width
-    // renders (GitHub Actions run 50511609666). Keep a single exact reference per case.
-    var dir = snapshotsDir(for: file)
-    if ProcessInfo.processInfo.operatingSystemVersion.majorVersion == 15,
-       ["cpu-only-50", "gpu-only-25", "cpu-gpu-5-25"].contains(name) {
-      dir.appendPathComponent("macos15")
-    }
+    let dir = snapshotsDir(for: file)
     let referenceURL = dir.appendingPathComponent("\(name).png")
     let recordMode = ProcessInfo.processInfo.environment["MINIMON_SNAPSHOT_RECORD"] == "1"
     let referenceExists = FileManager.default.fileExists(atPath: referenceURL.path)

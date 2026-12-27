@@ -5,12 +5,14 @@ temporary=$(mktemp -d)
 trap 'rm -rf "$temporary"' EXIT
 setdir="$temporary/AppIcon.iconset"
 mkdir "$setdir"
+# SVG filters lose the relief at small sizes, so scale down one large render.
+rsvg-convert -w 1024 assets/AppIcon.svg -o "$temporary/icon.png"
 for points in 16 32 128 256 512; do
   for scale in 1 2; do
     suffix=""
     if [[ $scale == 2 ]]; then suffix="@2x"; fi
-    rsvg-convert -w "$((points * scale))" assets/AppIcon.svg \
-      -o "$setdir/icon_${points}x${points}${suffix}.png"
+    sips -z "$((points * scale))" "$((points * scale))" "$temporary/icon.png" \
+      --out "$setdir/icon_${points}x${points}${suffix}.png" >/dev/null
   done
 done
 iconutil -c icns "$setdir" -o Sources/minimon/Resources/AppIcon.icns

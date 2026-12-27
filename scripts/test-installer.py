@@ -65,7 +65,7 @@ esac""")
         path.write_text("#!/bin/sh\n" + body + "\n")
         path.chmod(0o755)
 
-    def fixture(self, version, identifier=BUNDLE, name="MiniMon.app"):
+    def fixture(self, version, identifier=BUNDLE, name="MiniMon.app", **extra):
         app = self.root / name
         if app.exists():
             shutil.rmtree(app)  # Also removes the other spelling on a case-insensitive disk.
@@ -76,7 +76,7 @@ esac""")
         (contents / "PkgInfo").write_bytes(b"APPL????")
         (contents / "Info.plist").write_bytes(plistlib.dumps(dict(
             CFBundleIdentifier=identifier, CFBundleExecutable="minimon",
-            CFBundleShortVersionString=version, CFBundlePackageType="APPL")))
+            CFBundleShortVersionString=version, CFBundlePackageType="APPL", **extra)))
         binary = contents / "MacOS/minimon"
         shutil.copy(self.binary, binary)
         subprocess.run(["codesign", "-f", "-s", "-", app], check=True, capture_output=True)
@@ -117,6 +117,14 @@ esac""")
         self.invoke("uninstall")
         self.invoke("update")
         self.assertTrue(self.app.is_dir())
+
+    def test_update_replaces_a_candidate_of_the_same_number(self):
+        self.fixture("0.0.11", AppPrerelease="rc1")
+        shutil.copytree(self.root / "MiniMon.app", self.app)
+        self.fixture("0.0.11")
+        self.assertIn("Installed MiniMon 0.0.11", self.invoke("update"))
+        self.assertNotIn(b"AppPrerelease", (self.app / "Contents/Info.plist").read_bytes())
+        self.assertIn("up to date", self.invoke("update"))
 
     def names(self):
         return [path.name for path in self.apps.iterdir()]
