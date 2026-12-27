@@ -23,6 +23,11 @@ final class StatusBarController: NSObject {
   let periodPicker = NSPopUpButton()
   let dockPicker = NSPopUpButton()
   let showInDock = NSButton(checkboxWithTitle: "", target: nil, action: nil)
+  let enabledItem = NSMenuItem()
+  let enabledButton = NSButton(checkboxWithTitle: "", target: nil, action: nil)
+  /// Runs after the app was switched on or off.
+  var onEnabledChange: () -> Void = {}
+  private let readingsSeparator = NSMenuItem.separator()
   let loginButton = NSButton(checkboxWithTitle: "", target: nil, action: nil)
   let loginLabel = NSTextField(labelWithString: "")
   let menuBarPickers = Preferences.Metric.allCases.map { _ in NSPopUpButton() }
@@ -90,11 +95,13 @@ final class StatusBarController: NSObject {
     statusItem?.menu = menu
     menu.delegate = self
     refreshIntervalChecks()
-    refreshMenuBar()
+    refreshEnabled()
     refreshLoginItemState()
   }
 
   func update(with snapshot: Snapshot) {
+    // A sample taken just before the app was switched off may arrive after it.
+    guard preferences.isEnabled else { return }
     historyView.update(snapshot)
     latestSnapshot = snapshot
     if preferences.showInDock { displayDock(dockReadings) }
@@ -145,6 +152,10 @@ final class StatusBarController: NSObject {
   }
 
   private func updateStatusAccessibility() {
+    guard preferences.isEnabled else {
+      statusItem?.button?.setAccessibilityLabel(ukrainian ? "MiniMon, вимкнено" : "MiniMon, off")
+      return
+    }
     guard let snapshot = latestSnapshot else { return }
     let cells = preferences.menuBarCells
     var labels = ["MiniMon"]
@@ -192,8 +203,10 @@ final class StatusBarController: NSObject {
         choice.state = cells[reading.metric] == mode ? .on : .off
       }
     }
-    statusView.update(cells: cells)
-    statusItem?.button?.image = cells.visible.isEmpty ? StatusBarView.offIcon : nil
+    let shown = preferences.isEnabled ? cells : .hidden
+    statusView.update(cells: shown)
+    statusItem?.button?.image = !preferences.isEnabled ? StatusBarView.disabledIcon
+      : shown.visible.isEmpty ? StatusBarView.offIcon : nil
     updateStatusAccessibility()
     resizeStatusItem()
   }
@@ -207,6 +220,28 @@ final class StatusBarController: NSObject {
     statusItem?.length = statusWidth
     statusItem?.button?.layoutSubtreeIfNeeded()
     statusView.needsDisplay = true
+  }
+
+  private func refreshEnabled() {
+    let isEnabled = preferences.isEnabled
+    enabledItem.state = isEnabled ? .on : .off
+    enabledButton.state = isEnabled ? .on : .off
+    // The history row stays: it leads to the menu's window.
+    for (item, _) in readingRows { item.isHidden = !isEnabled }
+    readingsSeparator.isHidden = !isEnabled
+    refreshMenuBar()
+  }
+
+  @objc private func toggleEnabled() {
+    preferences.isEnabled.toggle()
+    // Old readings must not pass for current ones, now or after switching on again.
+    let empty = Snapshot(cpuUsage: nil, gpu: nil, ram: nil)
+    latestSnapshot = nil
+    statusView.update(with: empty)
+    refreshCharts(empty)
+    refreshEnabled()
+    refreshDock()
+    onEnabledChange()
   }
 
   func refreshLoginItemState() {
@@ -235,8 +270,6 @@ final class StatusBarController: NSObject {
   }
 
   private func buildMenu(locale: Locale) {
-    menu.showsStateColumn = false
-
     about.title = AboutInfo.title(locale: locale)
     about.action = #selector(showAbout)
     about.target = self
@@ -249,6 +282,11 @@ final class StatusBarController: NSObject {
     let heading = [about.title, versionLabel.stringValue].filter { !$0.isEmpty }.joined(separator: " ")
     about.setAccessibilityLabel([heading, AboutInfo.releasedLine(info: info, locale: locale)].compactMap { $0 }.joined(separator: ", "))
     menu.addItem(.separator())
+    enabledItem.title = enabledTitle
+    enabledItem.action = #selector(toggleEnabled)
+    enabledItem.target = self
+    menu.addItem(enabledItem)
+    menu.addItem(readingsSeparator)
 
     for (item, reading) in metricRows {
       describe(item, reading, "\(item.title): Unavailable")
@@ -334,6 +372,9 @@ final class StatusBarController: NSObject {
     showInDock.setAccessibilityLabel(inDock)
     showInDock.target = self
     showInDock.action = #selector(toggleDock)
+    enabledButton.setAccessibilityLabel(enabledTitle)
+    enabledButton.target = self
+    enabledButton.action = #selector(toggleEnabled)
     loginButton.title = ""
     loginButton.target = self
     loginButton.action = #selector(toggleLaunchAtLogin)
@@ -355,7 +396,7 @@ final class StatusBarController: NSObject {
 
     func label(_ text: String) -> NSTextField { NSTextField(labelWithString: text) }
     let content = SettingsSections.view([
-      (ukrainian ? "Загальні" : "General", [(loginLabel, loginButton)]),
+      (ukrainian ? "Загальні" : "General", [(label(enabledTitle), enabledButton), (loginLabel, loginButton)]),
       ("Dock", [(label(inDock), showInDock), (label(dock), dockPicker)]),
       (menuBar, [(nil, menuBarRow)]),
       (ukrainian ? "Історія" : "History", [(label(interval), intervalPicker), (label(period), periodPicker)]),
@@ -371,6 +412,8 @@ final class StatusBarController: NSObject {
     aboutWindow.setAvailableUpdate(updateCheck.availableTag)
     present(aboutWindow.window)
   }
+
+  private var enabledTitle: String { ukrainian ? "Увімкнено" : "Enabled" }
 
   /// In the order of `MenuBarMode.allCases`, for Settings and the submenus.
   private var modeTitles: [String] { ukrainian ? ["Вимк.", "Значення", "Графік"] : ["Off", "Value", "Chart"] }
@@ -406,7 +449,8 @@ final class StatusBarController: NSObject {
 
   private var dockReadings: [DockReading] {
     let minutes = preferences.chartMinutes
-    let slots = historyView.history.columns(minutes: minutes)
+    // While the app is off the Dock shows the mark for no data.
+    let slots = preferences.isEnabled ? historyView.history.columns(minutes: minutes) : []
     return preferences.dockMetric.metrics.map {
       DockReading(metric: $0, snapshot: latestSnapshot, slots: slots, minutes: minutes)
     }
@@ -478,9 +522,10 @@ extension StatusBarController: NSMenuDelegate {
 
   private func sizeMenuForReadings() {
     let values = metricRows.map { $0.1.value }
-    let width = MenuValueColumn.width(for: values)
+    let width = MenuValueColumn.width(for: values) - MenuValueColumn.checkmarkColumn
     if historyView.frame.width != width { historyView.setFrameSize(NSSize(width: width, height: 1)) }
-    for (_, reading) in readingRows where reading.frame.width < width {
+    // Also narrower: a row stretched by the last open menu would widen the next one.
+    for (_, reading) in readingRows where reading.frame.width != width {
       reading.setFrameSize(NSSize(width: width, height: MenuReadingView.rowHeight))
     }
   }
@@ -488,7 +533,7 @@ extension StatusBarController: NSMenuDelegate {
   func menuWillOpen(_ menu: NSMenu) {
     refreshLoginItemState()
     // Native items can make the menu wider than the readings need.
-    fillRows(to: menu.size.width)
+    fillRows(to: menu.size.width - MenuValueColumn.checkmarkColumn)
     // AppKit lays out the popup after menuWillOpen. Use the native item's
     // public screen frame once tracking starts, leaving its event handling intact.
     RunLoop.main.perform(inModes: [.eventTracking]) { [weak self] in

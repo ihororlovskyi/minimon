@@ -18,9 +18,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       gpu: GPUReader(),
       ram: RAMReader(),
       initialInterval: preferences.refreshIntervalSeconds,
+      isPaused: !preferences.isEnabled,
       memory: { MemorySample.read() }
     )
     controller = StatusBarController(preferences: preferences)
+    controller.onEnabledChange = { [weak self] in
+      guard let self else { return }
+      Task { await self.sampler.setPaused(!self.preferences.isEnabled) }
+    }
 
     samplerTask = Task { try await sampler.start() }
     snapshotTask = Task { [weak self] in

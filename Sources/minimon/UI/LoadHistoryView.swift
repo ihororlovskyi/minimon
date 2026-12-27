@@ -16,7 +16,7 @@ final class LoadHistoryView: NSView {
   }
 
   // The native title column includes the widest chart label (RAM).
-  static let titleEnd: CGFloat = 53.5
+  static let titleEnd: CGFloat = 63.5
   static let gutter: CGFloat = 8
   static let chartStart = titleEnd + gutter
   static let segmentPitch: CGFloat = 2
@@ -33,7 +33,9 @@ final class LoadHistoryView: NSView {
 enum MenuValueColumn {
   static let font = NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .regular)
 
-  static let minimumWidth: CGFloat = 248
+  static let minimumWidth: CGFloat = 258
+  /// NSMenu adds the checkmark column to the width a row asks for, then stretches the row over it.
+  static let checkmarkColumn: CGFloat = 10
   static let start = LoadHistoryView.chartEnd + 1
   /// The submenu arrows end where the version and the shortcuts end.
   static let arrowInset: CGFloat = 13
@@ -74,7 +76,8 @@ extension NSColor {
 /// draws its own title, at the inset of the native titles.
 @MainActor
 class MenuReadingView: NSView {
-  static let titleInset: CGFloat = 14
+  /// The checkmark of Enabled moves the native titles from 14 to 24 pt.
+  static let titleInset: CGFloat = 24
   static let rowHeight: CGFloat = 22
 
   var title = "" { didSet { needsDisplay = true } }

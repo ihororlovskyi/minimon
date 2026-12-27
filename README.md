@@ -107,6 +107,8 @@ Open the menu for the recent history of system-wide CPU usage, GPU usage and mem
 - **CPU** shows total utilization across all cores, even when the menu bar hides CPU or the Dock shows RAM. Green represents User (including nice time) and red represents System. Both layers come from the same peak sample. The first reading needs two samples. Missing readings leave gaps.
 - **GPU** uses the utilization counter supplied by the graphics driver. A blue baseline indicates a measured zero. Missing counters show “Unavailable” in the menu and a dash in the menu bar.
 
+**Enabled**, under About in the menu and first in Settings, switches the readings on and off. While it is off, the menu bar shows a small gray MiniMon icon and the charts are not recorded.
+
 Point at **CPU**, **GPU** or **RAM** in the menu and choose how it appears in the menu bar. The same choice is under **Menu Bar** in Settings. New installations show CPU and GPU and hide RAM. **Value** shows the current percentage, **Chart** draws the same live history as in the menu edge to edge for the chosen **Chart Period**, and **Off** hides the metric. With all three off, a small MiniMon icon keeps the menu within reach. Choose an interval from 0.5 to 5 seconds under **History**.
 
 ## Show a live metric in the Dock

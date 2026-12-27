@@ -10,6 +10,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- **Enabled** is the first row of the menu under About and the first setting. Switched off, MiniMon takes no readings, the menu bar shows a gray chip and all other settings stay.
 - Choose **Off**, **Value** or **Chart** for each of CPU, GPU and RAM in the menu bar. Chart shows the live history instead of the percentage. All three can be off: an icon then opens the menu. Pick a mode from the submenu of each row in the menu, or in Settings.
 - Check for Updates opens a window with the installed version, the result and the update command for Homebrew or the command-line installer. Run in Terminal places the command at the iTerm prompt without running it, or offers to copy it.
 - About shows the commit and date of the build, links to release notes and the issue tracker, and the update found by the last check.

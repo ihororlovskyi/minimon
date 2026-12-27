@@ -11,13 +11,15 @@ actor MetricsSampler {
   private let continuation: AsyncStream<Snapshot>.Continuation
   private var sleepTask: Task<Void, Never>?
   private var running = false
+  private var isPaused: Bool
 
   /// Stream of snapshots. Single-subscriber.
   nonisolated let snapshots: AsyncStream<Snapshot>
 
-  init(cpu: any CPUReading, gpu: any GPUReading, ram: any RAMReading, initialInterval: Double,
+  init(cpu: any CPUReading, gpu: any GPUReading, ram: any RAMReading, initialInterval: Double, isPaused: Bool = false,
        memory: @escaping @Sendable () -> MemorySample = { MemorySample() }) {
     self.memory = memory
+    self.isPaused = isPaused
     self.cpu = cpu
     self.gpu = gpu
     self.ram = ram
@@ -30,10 +32,21 @@ actor MetricsSampler {
   func start() async throws {
     running = true
     while running {
+      if isPaused {
+        // `setPaused` ends the sleep.
+        await sleepWithCancellation(seconds: 3600)
+        continue
+      }
       let snap = Snapshot(cpuUsage: cpu.sample(), gpu: gpu.sample(), ram: ram.sample(), memory: memory())
       continuation.yield(snap)
       await sleepWithCancellation(seconds: intervalSeconds)
     }
+  }
+
+  func setPaused(_ paused: Bool) {
+    guard paused != isPaused else { return }
+    isPaused = paused
+    sleepTask?.cancel()
   }
 
   func setInterval(_ seconds: Double) {

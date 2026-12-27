@@ -43,6 +43,27 @@ final class MetricsSamplerTests: XCTestCase {
   }
 }
 
+extension MetricsSamplerTests {
+  func test_pausedSamplerReadsNothingUntilResumed() async throws {
+    let cpu = ScriptedReader(values: [0.1, 0.2])
+    let sampler = MetricsSampler(cpu: cpu, gpu: MockGPUReader(samples: { 0 }), ram: MockReader(value: 0),
+                                 initialInterval: 0.5, isPaused: true)
+    let task = Task { try await sampler.start() }
+    try await Task.sleep(for: .milliseconds(200))
+    let start = Date()
+    await sampler.setPaused(false)
+    var iter = sampler.snapshots.makeAsyncIterator()
+    let first = await iter.next()
+    XCTAssertEqual(try XCTUnwrap(first?.cpu), 0.1, accuracy: 0.0001)
+    XCTAssertLessThan(Date().timeIntervalSince(start), 0.4)
+    await sampler.setPaused(true)
+    await sampler.stop()
+    task.cancel()
+    let rest = await iter.next()
+    XCTAssertNil(rest)
+  }
+}
+
 // Test doubles.
 
 final class ScriptedReader: CPUReading {

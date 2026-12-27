@@ -31,6 +31,7 @@ final class ScreenshotTests: XCTestCase {
     }
     for (suffix, appearance) in appearances {
       try renderMenu(history: history, sample: sample, appearance: appearance, name: "menu-\(suffix)")
+      try renderMenu(history: history, sample: sample, appearance: appearance, isEnabled: false, name: "menu-disabled-\(suffix)")
       for (language, locale) in [("en", "en_US"), ("uk", "uk_UA")] {
         try await renderWindows(icon: icon, locale: Locale(identifier: locale), appearance: appearance,
                                 suffix: "\(language)-\(suffix)")
@@ -55,7 +56,7 @@ final class ScreenshotTests: XCTestCase {
   private func renderMenuBar(history: [LoadHistory.Slot], sample: Snapshot) throws {
     for (suffix, appearance) in appearances {
       for (name, cells) in [
-        ("values", MenuBarCells.allValues), ("charts", .allCharts), ("off", .allOff),
+        ("values", MenuBarCells.allValues), ("charts", .allCharts), ("off", .allOff), ("disabled", .allOff),
         ("value-chart-value", MenuBarCells(cpu: .value, gpu: .chart, ram: .value)),
         ("chart-chart-off", MenuBarCells(cpu: .chart, gpu: .chart, ram: .off)),
         ("off-value-chart", MenuBarCells(cpu: .off, gpu: .value, ram: .chart)),
@@ -80,7 +81,7 @@ final class ScreenshotTests: XCTestCase {
             if cells == .allOff {
               // The menu bar tints the template.
               NSImage(size: size, flipped: false) { rect in
-                StatusBarView.offIcon.draw(in: rect)
+                (name == "disabled" ? StatusBarView.disabledIcon : StatusBarView.offIcon).draw(in: rect)
                 (appearance == .darkAqua ? NSColor.white : .black).setFill()
                 rect.fill(using: .sourceIn)
                 return true
@@ -104,20 +105,22 @@ final class ScreenshotTests: XCTestCase {
   /// NSMenu cannot be drawn offscreen. This composes the real reading views over
   /// the real item titles, in the menu's order.
   private func renderMenu(history: [LoadHistory.Slot], sample: Snapshot, appearance: NSAppearance.Name,
-                          name: String) throws {
+                          isEnabled: Bool = true, name: String) throws {
     let suite = UUID().uuidString
     let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
     defer { defaults.removePersistentDomain(forName: suite) }
-    let controller = StatusBarController(preferences: Preferences(defaults: defaults),
+    let preferences = Preferences(defaults: defaults)
+    preferences.isEnabled = isEnabled
+    let controller = StatusBarController(preferences: preferences,
                                          locale: Locale(identifier: "en_US"), info: info) { _ in }
     controller.update(with: sample)
     controller.cpuReading.update(value: controller.cpuReading.value, slots: history)
     controller.gpuReading.update(value: controller.gpuReading.value, slots: history)
     controller.ramReading.update(value: controller.ramReading.value, slots: history)
     controller.uptimeReading.update("3h 5m")
-    // Leave out only the invisible sizing row.
-    let items = controller.menu.items.filter { !($0.view is LoadHistoryView) }
-    let width: CGFloat = 262
+    // Leave out only the invisible rows.
+    let items = controller.menu.items.filter { !($0.view is LoadHistoryView) && !$0.isHidden }
+    let width: CGFloat = 272
     let height = items.reduce(CGFloat(12)) { $0 + ($1.isSeparatorItem ? 11 : 22) }
     try save(NSSize(width: width, height: height), scale: 2, appearance: appearance, name: name) { rect in
       NSColor.windowBackgroundColor.setFill()
@@ -142,6 +145,7 @@ final class ScreenshotTests: XCTestCase {
           NSGraphicsContext.restoreGraphicsState()
           continue
         }
+        if item.state == .on { ("✓" as NSString).draw(at: NSPoint(x: 9, y: y + 3), withAttributes: text) }
         (item.title as NSString).draw(at: NSPoint(x: MenuReadingView.titleInset, y: y + 3), withAttributes: text)
         var trailing = item.keyEquivalent.isEmpty ? "" : "⌘" + item.keyEquivalent.uppercased()
         if item.title == "About MiniMon" { trailing = controller.versionLabel.stringValue }

@@ -12,6 +12,7 @@ struct MenuBarCells: Equatable, Sendable {
   var ram: MenuBarMode
 
   static let defaults = MenuBarCells(cpu: .value, gpu: .value, ram: .off)
+  static let hidden = MenuBarCells(cpu: .off, gpu: .off, ram: .off)
 
   subscript(metric: Preferences.Metric) -> MenuBarMode {
     get {
@@ -92,6 +93,12 @@ final class Preferences {
   func setMenuBarMode(_ mode: MenuBarMode, for metric: Metric) {
     menuBarCells[metric] = mode
     defaults.set(mode.rawValue, forKey: Self.menuBarKey(metric))
+  }
+
+  /// Switched off, the app takes no readings and keeps every other setting.
+  var isEnabled: Bool {
+    get { defaults.object(forKey: "minimon.enabled") as? Bool ?? true }
+    set { defaults.set(newValue, forKey: "minimon.enabled") }
   }
 
   var showInDock: Bool {

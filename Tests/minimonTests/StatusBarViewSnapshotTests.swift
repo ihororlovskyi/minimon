@@ -156,6 +156,18 @@ final class StatusBarViewSnapshotTests: XCTestCase {
     }
   }
 
+  func test_disabledIconIsTheSameChipInGray() throws {
+    XCTAssertTrue(StatusBarView.disabledIcon.isTemplate)
+    let bitmap = try render(22, scale: 2) { StatusBarView.disabledIcon.draw(in: NSRect(x: 0, y: 0, width: 22, height: 22)) }
+    let full = try render(22, scale: 2) { StatusBarView.offIcon.draw(in: NSRect(x: 0, y: 0, width: 22, height: 22)) }
+    for x in 0..<44 {
+      for y in 0..<44 {
+        let gray = bitmap.colorAt(x: x, y: y)?.alphaComponent ?? -1
+        XCTAssertEqual(gray, 0.43 * (full.colorAt(x: x, y: y)?.alphaComponent ?? -1), accuracy: 0.02)
+      }
+    }
+  }
+
   private func draw(_ view: StatusBarView, width: CGFloat, scale: Int,
                     appearance: NSAppearance.Name) throws -> NSBitmapImageRep {
     view.appearance = NSAppearance(named: appearance)
@@ -225,7 +237,7 @@ final class StatusBarViewSnapshotTests: XCTestCase {
       defer { defaults.removePersistentDomain(forName: suite) }
       let controller = StatusBarController(preferences: Preferences(defaults: defaults),
                                            locale: Locale(identifier: language), present: { _ in }) { _ in }
-      let submenus = try controller.menu.items[2...4].map { try XCTUnwrap($0.submenu) }
+      let submenus = try controller.menu.items[4...6].map { try XCTUnwrap($0.submenu) }
       func marked() -> [Int?] {
         submenus.map { menu in
           XCTAssertLessThanOrEqual(menu.items.filter { $0.state == .on }.count, 1)

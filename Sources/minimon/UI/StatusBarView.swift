@@ -103,6 +103,16 @@ final class StatusBarView: NSView {
     return image
   }()
 
+  /// The same chip in gray, while the app is switched off: #919191 on white, #6c6c6c on black.
+  static let disabledIcon: NSImage = {
+    let image = NSImage(size: offIcon.size, flipped: false) { rect in
+      offIcon.draw(in: rect, from: .zero, operation: .sourceOver, fraction: 0.43)
+      return true
+    }
+    image.isTemplate = true
+    return image
+  }()
+
   private func drawValue(_ metric: Preferences.Metric, in rect: NSRect) {
     let usage: Double?
     switch metric {
