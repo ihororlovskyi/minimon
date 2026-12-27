@@ -8,7 +8,21 @@ permissions:
   contents: write
 
 jobs:
+  # Stop before publishing when the tap cannot be updated: Homebrew would stay on the old version.
+  tap-access:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          repository: ihororlovskyi/homebrew-tap
+          token: ${{ secrets.GH_TAP_PAT }}
+      # GitHub refuses even a dry run when the token cannot write.
+      - run: git push --dry-run origin HEAD
+
   release:
+    needs: tap-access
     # Publish the user-tested v0.0.6 ZIP separately with --latest=false.
     # Skip both the automatic publisher and the tap for this tag only.
     if: github.ref != 'refs/tags/v0.0.6'
@@ -65,9 +79,16 @@ jobs:
               --notes-file "$RUNNER_TEMP/notes.md" --title "MiniMon $GITHUB_REF_NAME"
             exit 0
           fi
+          version="${GITHUB_REF_NAME#v}"
+          notes="$RUNNER_TEMP/notes.md"
+          awk -v heading="## [$version]" 'index($0, "## ") == 1 { found = index($0, heading) == 1; next } found' CHANGELOG.md > "$notes"
+          grep -q '[^[:space:]]' "$notes"
+          # shellcheck disable=SC2016 # the backticks are literal
+          printf '\nSHA-256: `%s`\n' "${{ steps.build.outputs.sha }}" >> "$notes"
           gh release create "${{ github.ref_name }}" \
             "build/minimon-${{ steps.ver.outputs.version }}.zip" \
-            --generate-notes \
+            --verify-tag \
+            --notes-file "$notes" \
             --title "MiniMon ${{ github.ref_name }}"
 
       # Coordinate v0.0.8 separately with the concurrent tap update.
