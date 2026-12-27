@@ -44,7 +44,7 @@ final class StatusBarController: NSObject {
   private var metricRows: [(NSMenuItem, MetricReadingView)] {
     [(cpuItem, cpuReading), (gpuItem, gpuReading), (ramItem, ramReading)]
   }
-  // Swap and Uptime only inform. They have no menu bar indicator and no checkmark.
+  // Swap and Uptime only inform. They have no menu bar indicator and no submenu.
   private var readingRows: [(NSMenuItem, MenuReadingView)] {
     metricRows.map { ($0.0, $0.1) } + [(swapItem, swapReading), (uptimeItem, uptimeReading)]
   }
@@ -187,6 +187,11 @@ final class StatusBarController: NSObject {
     for (picker, metric) in zip(menuBarPickers, Preferences.Metric.allCases) {
       picker.selectItem(at: MenuBarMode.allCases.firstIndex(of: cells[metric]) ?? 0)
     }
+    for (item, reading) in metricRows {
+      for (choice, mode) in zip(item.submenu?.items ?? [], MenuBarMode.allCases) {
+        choice.state = cells[reading.metric] == mode ? .on : .off
+      }
+    }
     statusView.update(cells: cells)
     statusItem?.button?.image = cells.visible.isEmpty ? StatusBarView.offIcon : nil
     updateStatusAccessibility()
@@ -266,6 +271,14 @@ final class StatusBarController: NSObject {
       item.view = reading
       item.isEnabled = false
     }
+    for (item, _) in metricRows {
+      let modes = NSMenu(title: item.title)
+      for title in modeTitles {
+        modes.addItem(withTitle: title, action: #selector(chooseMenuBarMode), keyEquivalent: "").target = self
+      }
+      item.submenu = modes
+      item.isEnabled = true
+    }
 
     menu.addItem(.separator())
     let settings = menu.addItem(withTitle: ukrainian ? "Налаштування…" : "Settings…",
@@ -327,7 +340,7 @@ final class StatusBarController: NSObject {
     // The same three titles give every picker the same width.
     let menuBarRow = NSStackView(views: zip(menuBarPickers, Preferences.Metric.allCases).map { picker, metric in
       let name = metric.rawValue.uppercased()
-      picker.addItems(withTitles: ukrainian ? ["Вимк.", "Значення", "Графік"] : ["Off", "Value", "Chart"])
+      picker.addItems(withTitles: modeTitles)
       picker.setAccessibilityLabel("\(menuBar): \(name)")
       picker.target = self
       picker.action = #selector(selectMenuBarMode)
@@ -357,6 +370,15 @@ final class StatusBarController: NSObject {
     aboutShown = true
     aboutWindow.setAvailableUpdate(updateCheck.availableTag)
     present(aboutWindow.window)
+  }
+
+  /// In the order of `MenuBarMode.allCases`, for Settings and the submenus.
+  private var modeTitles: [String] { ukrainian ? ["Вимк.", "Значення", "Графік"] : ["Off", "Value", "Chart"] }
+
+  @objc private func chooseMenuBarMode(_ sender: NSMenuItem) {
+    guard let modes = sender.menu, let row = metricRows.first(where: { $0.0.submenu === modes }) else { return }
+    preferences.setMenuBarMode(MenuBarMode.allCases[modes.index(of: sender)], for: row.1.metric)
+    refreshMenuBar()
   }
 
   @objc private func selectMenuBarMode(_ sender: NSPopUpButton) {
@@ -498,10 +520,12 @@ extension StatusBarController: NSMenuDelegate {
 
   func menu(_ menu: NSMenu, willHighlight item: NSMenuItem?) {
     versionLabel.textColor = item === about ? .selectedMenuItemTextColor : .tertiaryLabelColor
+    for (row, reading) in metricRows { reading.isHighlighted = item === row }
   }
 
   func menuDidClose(_ menu: NSMenu) {
     versionLabel.removeFromSuperview()
+    for (_, reading) in metricRows { reading.isHighlighted = false }
   }
 }
 

@@ -10,14 +10,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
-- Choose **Off**, **Value** or **Chart** for each of CPU, GPU and RAM in the menu bar. Chart shows the live history instead of the percentage. All three can be off: an icon then opens the menu.
+- Choose **Off**, **Value** or **Chart** for each of CPU, GPU and RAM in the menu bar. Chart shows the live history instead of the percentage. All three can be off: an icon then opens the menu. Pick a mode from the submenu of each row in the menu, or in Settings.
 - Check for Updates opens a window with the installed version, the result and the update command for Homebrew or the command-line installer. Run in Terminal places the command at the iTerm prompt without running it, or offers to copy it.
 - About shows the commit and date of the build, links to release notes and the issue tracker, and the update found by the last check.
 
 ### Changed
 
 - A new app icon: the letter M in a chip on blue glass. The menu bar shows the same chip when CPU, GPU and RAM are all off.
-- About MiniMon is the first menu row. The CPU, GPU and RAM rows only show readings. Choose what appears in the menu bar in Settings.
+- About MiniMon is the first menu row. Swap and Uptime are gray, because they only inform.
 - Settings are grouped into General, Dock, Menu Bar and History.
 - Thin lines divide the graphs when the Dock shows all of them.
 

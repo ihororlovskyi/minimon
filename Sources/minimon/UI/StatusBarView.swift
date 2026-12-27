@@ -5,7 +5,8 @@ final class StatusBarView: NSView {
   /// Charts are this tall, so the system highlight shows 1.5 pt above and below them.
   static let chartHeight: CGFloat = 22
   private static let chartRadius: CGFloat = 2
-  private static let divider = NSColor(white: 0.57, alpha: 1)
+  /// A chart stops this far from a neighbor. The menu bar shows through the gap.
+  static let chartGap: CGFloat = 2
 
   private var snapshot = Snapshot(cpuUsage: nil, gpu: nil, ram: nil)
   private(set) var cells = MenuBarCells.defaults
@@ -53,28 +54,24 @@ final class StatusBarView: NSView {
     let metrics = cells.visible
     guard !metrics.isEmpty, let context = NSGraphicsContext.current?.cgContext else { return }
     let pixel = 1 / max(1, abs(context.ctm.a))
-    let hasChart = metrics.contains { cells[$0] == .chart }
     let height = min(Self.chartHeight, bounds.height)
     let block = NSRect(x: 0, y: (bounds.height - height) / 2, width: bounds.width, height: height)
     func edge(_ index: Int) -> CGFloat {
       (bounds.width * CGFloat(index) / CGFloat(metrics.count) / pixel).rounded() * pixel
     }
-    if hasChart {
-      // Rounds only the outer corners. Text never reaches them.
-      NSBezierPath(roundedRect: block, xRadius: Self.chartRadius, yRadius: Self.chartRadius).addClip()
-    }
     for (index, metric) in metrics.enumerated() {
       let cell = NSRect(x: edge(index), y: block.minY, width: edge(index + 1) - edge(index), height: height)
-      if cells[metric] == .chart {
-        HistoryChart.draw(metric, slots: slots, in: cell, pixel: pixel)
-      } else {
+      guard cells[metric] == .chart else {
         drawValue(metric, in: cell)
+        continue
       }
-    }
-    guard hasChart else { return }
-    Self.divider.setFill()
-    for index in 1..<metrics.count {
-      NSRect(x: ((edge(index) - 0.5) / pixel).rounded() * pixel, y: block.minY, width: 1, height: height).fill()
+      let left = index == 0 ? 0 : Self.chartGap
+      let right = index == metrics.count - 1 ? 0 : Self.chartGap
+      let chart = NSRect(x: cell.minX + left, y: cell.minY, width: cell.width - left - right, height: height)
+      context.saveGState()
+      NSBezierPath(roundedRect: chart, xRadius: Self.chartRadius, yRadius: Self.chartRadius).addClip()
+      HistoryChart.draw(metric, slots: slots, in: chart, pixel: pixel)
+      context.restoreGState()
     }
   }
 

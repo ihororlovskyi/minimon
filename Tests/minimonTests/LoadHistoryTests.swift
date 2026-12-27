@@ -205,7 +205,7 @@ final class HistoryMenuTests: XCTestCase {
         let first = try XCTUnwrap(ink.first)
         let last = try XCTUnwrap(ink.last)
         let measured = (value as NSString).size(withAttributes: [.font: MenuValueColumn.font]).width
-        XCTAssertEqual(CGFloat(last + 1) / CGFloat(scale), bounds.maxX - 13, accuracy: 2, value)
+        XCTAssertEqual(CGFloat(last + 1) / CGFloat(scale), bounds.maxX - 26, accuracy: 2, value)
         XCTAssertEqual(CGFloat(last - first + 1) / CGFloat(scale), measured, accuracy: 4, value)
         if value == "100%" {
           let gap = CGFloat(first) / CGFloat(scale) - LoadHistoryView.chartEnd
@@ -225,10 +225,10 @@ final class HistoryMenuTests: XCTestCase {
     slots[23] = slots[22] // A flat zero run before the slope back to full load.
     for metric in Preferences.Metric.allCases {
       let row = MetricReadingView(metric)
-      row.frame = NSRect(x: 0, y: 0, width: 235, height: 22)
+      row.frame = NSRect(x: 0, y: 0, width: 248, height: 22)
       row.update(value: "100%", slots: slots)
       for scale in [1, 2] {
-        let bitmap = try XCTUnwrap(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 235 * scale,
+        let bitmap = try XCTUnwrap(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 248 * scale,
           pixelsHigh: 22 * scale, bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true,
           isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
         bitmap.size = row.bounds.size
@@ -288,7 +288,7 @@ final class HistoryMenuTests: XCTestCase {
     let column = MenuValueColumn.rect(in: bounds)
     XCTAssertEqual(LoadHistoryView.chartStart - LoadHistoryView.titleEnd, LoadHistoryView.gutter)
     XCTAssertEqual(LoadHistoryView.chartEnd - LoadHistoryView.chartStart, 120)
-    XCTAssertEqual(column.maxX, bounds.maxX - 13)
+    XCTAssertEqual(column.maxX, bounds.maxX - 26)
     XCTAssertGreaterThan(column.minX, LoadHistoryView.chartEnd)
     XCTAssertTrue(bounds.contains(column))
     for value in ["100%", "12.24 GB", "12,24 GB", "999.99 GB", "999,99 ГБ", "Unavailable", "Недоступно"] {
@@ -372,7 +372,7 @@ final class HistoryMenuTests: XCTestCase {
     }
   }
 
-  func testMetricRowsOnlyInformWhileReadingsRefresh() throws {
+  func testMetricRowsOpenModesAndKeepReadingsFresh() throws {
     let suite = UUID().uuidString
     let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
     defer { defaults.removePersistentDomain(forName: suite) }
@@ -383,8 +383,12 @@ final class HistoryMenuTests: XCTestCase {
     for (item, reading) in zip(menu.items[2...4], readings) {
       XCTAssertEqual(menu.items.filter { $0.title == item.title }.count, 1)
       XCTAssertTrue(item.view === reading)
-      XCTAssertNil(item.action)
-      XCTAssertFalse(item.isEnabled)
+      XCTAssertNotNil(item.submenu)
+      XCTAssertTrue(item.isEnabled)
+      controller.menu(menu, willHighlight: item)
+      XCTAssertEqual(readings.map(\.isHighlighted), readings.map { $0 === reading })
+      controller.menuDidClose(menu)
+      XCTAssertFalse(reading.isHighlighted)
       XCTAssertEqual(item.state, .off)
       XCTAssertEqual(item.indentationLevel, 0)
       XCTAssertEqual(reading.title, item.title)
@@ -402,7 +406,7 @@ final class HistoryMenuTests: XCTestCase {
   }
 
   func testValuesEndAtTheRightInsetOfAWiderMenu() throws {
-    for width in [235, 262, 320] {
+    for width in [248, 262, 320] {
       for scale in [1, 2] {
         let cpu = MetricReadingView(.cpu), swap = SwapReadingView(), uptime = UptimeReadingView()
         cpu.update(value: "27%", slots: [])
@@ -418,10 +422,15 @@ final class HistoryMenuTests: XCTestCase {
           NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: bitmap)
           row.draw(row.bounds)
           NSGraphicsContext.restoreGraphicsState()
-          let last = try XCTUnwrap((0..<bitmap.pixelsWide).last { x in
-            (0..<bitmap.pixelsHigh).contains { (bitmap.colorAt(x: x, y: $0)?.alphaComponent ?? 0) > 0.1 }
-          })
-          XCTAssertEqual(CGFloat(last + 1) / CGFloat(scale), CGFloat(width) - 13, accuracy: 2, "\(width) @\(scale)x")
+          func lastInk(before end: Int) throws -> CGFloat {
+            let last = try XCTUnwrap((0..<end * scale).last { x in
+              (0..<bitmap.pixelsHigh).contains { (bitmap.colorAt(x: x, y: $0)?.alphaComponent ?? 0) > 0.1 }
+            })
+            return CGFloat(last + 1) / CGFloat(scale)
+          }
+          XCTAssertEqual(try lastInk(before: width - 22), CGFloat(width) - 26, accuracy: 2, "\(width) @\(scale)x")
+          // Only a metric has the submenu arrow, under the version and the shortcuts.
+          XCTAssertEqual(try lastInk(before: width), CGFloat(width) - (row === cpu ? 13 : 26), accuracy: 2, "\(width) @\(scale)x")
         }
       }
     }
@@ -449,8 +458,8 @@ final class HistoryMenuTests: XCTestCase {
     }
   }
 
-  /// The names must read as normal text at the inset of the native rows, in both appearances.
-  func testRowNamesAreDrawnInTheLabelColorAtTheNativeInset() throws {
+  /// Metrics read as normal text, Swap and Uptime as gray, at the inset of the native rows.
+  func testRowNamesUseTheirColorAtTheNativeInset() throws {
     for appearance in [NSAppearance.Name.aqua, .darkAqua] {
       for scale in [1, 2] {
         let rows: [MenuReadingView] = [MetricReadingView(.cpu), MetricReadingView(.gpu), MetricReadingView(.ram),
@@ -458,7 +467,7 @@ final class HistoryMenuTests: XCTestCase {
         for (row, title) in zip(rows, ["CPU", "GPU", "RAM", "Swap", "Uptime"]) {
           row.title = title
           row.appearance = NSAppearance(named: appearance)
-          let bitmap = try XCTUnwrap(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 235 * scale,
+          let bitmap = try XCTUnwrap(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 248 * scale,
             pixelsHigh: 22 * scale, bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true,
             isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
           bitmap.size = row.bounds.size
@@ -478,9 +487,10 @@ final class HistoryMenuTests: XCTestCase {
           }
           XCTAssertEqual(CGFloat(try XCTUnwrap(first, title)) / CGFloat(scale), MenuReadingView.titleInset,
                          accuracy: 1.5, title)
-          // labelColor is about 85% opaque; the disabled gray is 25% to 50%.
+          // labelColor is about 85% opaque, secondaryLabelColor 50% to 55%.
           let ink = try XCTUnwrap(strongest?.usingColorSpace(.sRGB))
-          XCTAssertGreaterThan(ink.alphaComponent, 0.7, "\(title) \(appearance.rawValue) @\(scale)x")
+          let opacity: ClosedRange<CGFloat> = row is MetricReadingView ? 0.7...1 : 0.4...0.65
+          XCTAssertTrue(opacity.contains(ink.alphaComponent), "\(title) \(ink.alphaComponent) \(appearance.rawValue) @\(scale)x")
           if appearance == .darkAqua { XCTAssertGreaterThan(ink.redComponent, 0.8, title) }
           else { XCTAssertLessThan(ink.redComponent, 0.2, title) }
         }
@@ -512,11 +522,11 @@ final class HistoryMenuTests: XCTestCase {
       history.record(sample, at: Double(index * 5))
     }
     let row = MetricReadingView(.ram)
-    row.frame = NSRect(x: 0, y: 0, width: 235, height: 22)
+    row.frame = NSRect(x: 0, y: 0, width: 248, height: 22)
     for scale in [1, 2] {
       for current in [MemoryPressure.normal, .warning, .critical] {
         row.update(value: "78%", slots: history.columns(minutes: 5), pressure: current)
-        let bitmap = try XCTUnwrap(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 235 * scale,
+        let bitmap = try XCTUnwrap(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 248 * scale,
           pixelsHigh: 22 * scale, bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true,
           isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
         bitmap.size = row.bounds.size
@@ -610,7 +620,7 @@ final class HistoryMenuTests: XCTestCase {
       let swapAX = try XCTUnwrap(menu.items[5].accessibilityLabel())
       XCTAssertTrue(swapAX.hasPrefix(uk ? "Використано Swap" : "Swap used"))
       XCTAssertFalse(swapAX.contains("CPU"))
-      XCTAssertEqual(anchor.frame.width, 235)
+      XCTAssertEqual(anchor.frame.width, 248)
       XCTAssertFalse(menu.showsStateColumn)
       for item in menu.items[2...5] {
         XCTAssertEqual(item.indentationLevel, 0)

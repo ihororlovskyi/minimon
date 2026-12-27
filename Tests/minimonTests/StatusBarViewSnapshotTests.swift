@@ -66,7 +66,7 @@ final class StatusBarViewSnapshotTests: XCTestCase {
   }
 
   /// Reads every combination back from the pixels: equal cells across the whole width,
-  /// charts from edge to edge, dividers, and rounding only at the outer corners.
+  /// charts up to the outer edges, rounded corners, and nothing between neighbors.
   func test_everyCombinationDrawsItsCellsInOrder() throws {
     let full = LoadHistory.Slot(pressure: .critical, cpuUsage: CPUUsage(total: 1, system: 0), gpu: 1)
     let slots = Array(repeating: full, count: 60)
@@ -80,29 +80,26 @@ final class StatusBarViewSnapshotTests: XCTestCase {
           view.update(slots: slots)
           let bitmap = try draw(view, width: StatusBarView.span(for: cells), scale: scale, appearance: appearance)
           let metrics = cells.visible
-          let hasChart = metrics.contains { cells[$0] == .chart }
           let edges = (0...metrics.count).map {
             Int((CGFloat(bitmap.pixelsWide) * CGFloat($0) / CGFloat(metrics.count)).rounded())
           }
-          let dividers = hasChart ? edges.dropFirst().dropLast().flatMap { edge -> Range<Int> in
-            let left = Int((CGFloat(edge) - 0.5 * CGFloat(scale)).rounded())
-            return left..<(left + scale)
-          } : []
-          for y in [0, bitmap.pixelsHigh - 1] {
+          let gap = Int(StatusBarView.chartGap) * scale
+          for y in [0, bitmap.pixelsHigh / 2, bitmap.pixelsHigh - 1] {
             for x in 0..<bitmap.pixelsWide {
               let index = edges.dropFirst().firstIndex { x < $0 }! - 1
               let color = try XCTUnwrap(bitmap.colorAt(x: x, y: y)?.usingColorSpace(.sRGB))
               let (r, g, b) = (color.redComponent, color.greenComponent, color.blueComponent)
               let place = "\(cells) \(x), \(y) @\(scale)x"
-              if dividers.contains(x) {
-                XCTAssertEqual(color.alphaComponent, 1, place)
-                XCTAssertEqual(r, b, accuracy: 0.02, place)
-              } else if cells[metrics[index]] != .chart {
+              let left = edges[index] + (index == 0 ? 0 : gap)
+              let right = edges[index + 1] - (index == metrics.count - 1 ? 0 : gap)
+              if cells[metrics[index]] != .chart {
                 // The text color is never opaque, and nothing else is drawn here.
                 XCTAssertLessThan(color.alphaComponent, 1, place)
-              } else if x == 0 || x == bitmap.pixelsWide - 1 {
-                XCTAssertLessThan(color.alphaComponent, 1, "outer corner \(place)")
-              } else if x >= 2 * scale, x < bitmap.pixelsWide - 2 * scale {
+              } else if x < left || x >= right {
+                XCTAssertEqual(color.alphaComponent, 0, "gap \(place)")
+              } else if y != bitmap.pixelsHigh / 2, x == left || x == right - 1 {
+                XCTAssertLessThan(color.alphaComponent, 1, "corner \(place)")
+              } else if x >= left + 2 * scale, x < right - 2 * scale {
                 XCTAssertEqual(color.alphaComponent, 1, place)
                 let drawn: Preferences.Metric = g > r && g > b ? .cpu : (b > g && g > r ? .gpu : .ram)
                 XCTAssertEqual(drawn, metrics[index], place)
@@ -218,6 +215,42 @@ final class StatusBarViewSnapshotTests: XCTestCase {
                                           locale: Locale(identifier: "en"), present: { _ in }) { _ in }
       XCTAssertEqual(restarted.statusView.cells, cells)
       XCTAssertEqual(restarted.statusWidth, StatusBarView.length(for: cells))
+    }
+  }
+
+  func test_submenusAndSettingsShowTheSameMode() throws {
+    for language in ["en", "uk"] {
+      let suite = UUID().uuidString
+      let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+      defer { defaults.removePersistentDomain(forName: suite) }
+      let controller = StatusBarController(preferences: Preferences(defaults: defaults),
+                                           locale: Locale(identifier: language), present: { _ in }) { _ in }
+      let submenus = try controller.menu.items[2...4].map { try XCTUnwrap($0.submenu) }
+      func marked() -> [Int?] {
+        submenus.map { menu in
+          XCTAssertLessThanOrEqual(menu.items.filter { $0.state == .on }.count, 1)
+          return menu.items.firstIndex { $0.state == .on }
+        }
+      }
+      let titles = language == "uk" ? ["Вимк.", "Значення", "Графік"] : ["Off", "Value", "Chart"]
+      XCTAssertEqual(submenus.map { $0.items.map(\.title) }, Array(repeating: titles, count: 3))
+      // A new installation shows CPU and GPU and hides RAM.
+      XCTAssertEqual(marked(), [1, 1, 0])
+
+      let settings = try XCTUnwrap(controller.menu.items.first { $0.keyEquivalent == "," })
+      controller.menu.performActionForItem(at: controller.menu.index(of: settings))
+      for cells in MenuBarCells.combinations {
+        for (submenu, metric) in zip(submenus, Preferences.Metric.allCases) {
+          submenu.performActionForItem(at: MenuBarMode.allCases.firstIndex(of: cells[metric])!)
+        }
+        let expected = Preferences.Metric.allCases.map { MenuBarMode.allCases.firstIndex(of: cells[$0]) }
+        XCTAssertEqual(controller.statusView.cells, cells)
+        XCTAssertEqual(Preferences(defaults: defaults).menuBarCells, cells)
+        XCTAssertEqual(marked(), expected)
+        XCTAssertEqual(controller.menuBarPickers.map(\.indexOfSelectedItem), expected)
+      }
+      controller.choose(.value, for: .ram)
+      XCTAssertEqual(marked()[2], 1)
     }
   }
 
