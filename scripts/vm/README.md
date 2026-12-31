@@ -101,7 +101,7 @@ scripts/vm-test.sh shared remove            # deletes both VMs of this queue
 4. Permissions are given by a person, once, in the window of `join`. MiniMon needs none, so no window opens for it. When
    macOS wants a person to approve Launch at Login, `join` says so: `join --window` shows the page and waits.
 5. A VM with one of the two names that this queue did not make belongs to somebody else: nothing is touched, and the job does not start.
-6. The verdict is `Smoke`, in `smoke.json`. It is never a proof of a clean installation, and none of `Lifecycle` or `Functional`: a
+6. The report is of the kind `Smoke`, in `smoke.json`, with the verdicts above. It is never a proof of a clean installation, and none of `Lifecycle` or `Functional`: a
    release is accepted with `run` and `functional`, each in a clean clone of its own.
 
 ## Rules
