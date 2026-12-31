@@ -12,14 +12,14 @@ app is in `Sources/minimon`, the tests in `Tests/minimonTests`.
    project.
 1. A pushed `v*` tag publishes a release with the notes of its version from `CHANGELOG.md` and updates
    the Homebrew cask, so push a tag only when the user asks.
-1. To test the app in a disposable macOS VM run `scripts/vm-test.sh run --candidate <.app or ZIP>` from
-   the root of this repository (`scripts/build-release.sh <version>` builds the ZIP): install,
-   permissions without a password or a person, update, restart, uninstall. `Lifecycle PASS` means only
-   that; its functions are tested by `scripts/vm-test.sh functional`, which runs `scripts/test-vm.py`.
-   That script is not written yet, so the result is `INCOMPLETE`, which is no pass. `open` keeps the VM
-   in a window for a manual check. It needs Tart and a checkout of macOS Hub,
-   `ihororlovskyi/macos-aiassist`: on a new Mac start with `scripts/vm-test.sh setup`. Requirements and
-   limits are in `vm/README.md` of the hub.
+1. To test the app in a disposable macOS VM run `scripts/vm-test.sh run --candidate <.app or ZIP>`
+   (install, update, restart, uninstall) and `scripts/vm-test.sh functional` (what the app does, for the
+   last commit). No person takes part. `Lifecycle PASS` and `Functional PASS` are two results, and
+   `INCOMPLETE` is no pass: name what was not tested. `open` keeps the VM in a window for a manual check.
+   macOS allows two running VMs: never stop one you did not start. On a new Mac start with
+   `scripts/vm-test.sh setup`; requirements and limits are in `scripts/vm/README.md`.
+1. After a change in `scripts/vm` or `scripts/test-vm.py` run `python3 scripts/vm/test_vmtest.py`. A new
+   function of the app needs its check in `scripts/test-vm.py` and its line in `scripts/vm/app.py`.
 
 ## Git and replies
 
