@@ -138,7 +138,8 @@ def start_at_login(vm, app):
   finally:
     texts = [str(item.get(key, "")) for item in vm.elements(app.bundle) for key in ("title", "label", "value")]
     if any(sign in text for text in texts for sign in ("Approval Required", "System Settings, General, Login Items")):
-      raise Skipped("macOS wants a person to approve the app in System Settings, General, Login Items")
+      raise Skipped("macOS wants a person to approve the app. In the window of `open`: switch on Launch at Login in the Settings of "
+                    "the app, then the app in System Settings, General, Login Items")
 
 
 def restart(vm, app):
@@ -348,7 +349,7 @@ def setup(args):
 
 
 def doctor(args):
-  """Every line is a name and a state. Nothing starts and nothing changes."""
+  """Every line is a name and a state. Nothing starts and nothing changes. BUSY is no fault of the setup: --wait queues."""
   problems = []
 
   def look(name, probe):

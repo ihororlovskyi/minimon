@@ -157,10 +157,11 @@ class VM:
       except BaseException:
         try:
           self.destroy()
-        except (Failed, subprocess.TimeoutExpired, OSError) as reason:
+        except (Failed, Refused, subprocess.TimeoutExpired, OSError) as reason:
           print(f"The clone {self.name} may be left: {reason}", file=sys.stderr)
-        # Never try again without the lock: a moment later the name could belong to somebody else.
-        self.created = False
+        finally:
+          # Never try again without the lock: a moment later the name could belong to somebody else.
+          self.created = False
         raise
     options = ["--no-clipboard", "--no-audio"] + ([] if self.window else ["--no-graphics"])
     self.launch(options)
