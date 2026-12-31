@@ -236,22 +236,11 @@ def modes(app):
 
 
 def submenu(app):
-  vm = app.vm
-
-  def click(title):
-    """Rows of three submenus have the same names: the one that belongs to the metric comes right after it."""
-    items = vm.elements(app.bundle)
-    start = next(index for index, item in enumerate(items) if item["role"] == "AXMenuItem"
-                 and item.get("label", item.get("title", "")).startswith("CPU"))
-    item = next(item for item in items[start:] if item["role"] == "AXMenuItem" and (not title or item.get("title") == title))
-    vm.ui("click", item["x"] + item["w"] // 2, item["y"] + item["h"] // 2)
-    time.sleep(1)
-
   def pick(mode):
-    vm.press(app.bundle, "AXMenuBarItem", "")
-    vm.wait_element(app.bundle, "AXMenuItem", "Quit MiniMon", 10)
-    click("")
-    click(mode)
+    """The three metrics have submenus with the same items. CPU is the first row, so its items are found first."""
+    app.vm.press(app.bundle, "AXMenuBarItem", "")
+    app.vm.wait_element(app.bundle, "AXMenuItem", "Quit MiniMon", 10)
+    app.vm.press(app.bundle, "AXMenuItem", mode)
 
   pick("Off")
   look(app, ("GPU", "RAM"))
@@ -290,8 +279,13 @@ def picture(app):
 
 
 def dock(app):
+  # The Dock keeps the plain icon of an app that left it among the recent ones, which is no work of the app.
+  app.vm.run("defaults write com.apple.dock show-recents -bool false && killall Dock")
+  app.vm.wait_for("the Dock", lambda: app.vm.elements("com.apple.dock"), 30)
   if tile(app):
     raise Failed("the icon is in the Dock before it was switched on")
+  # A chart with nothing in it looks the same for every metric.
+  app.vm.run("for i in {1..4}; do yes > /dev/null & done; sleep 20; pkill -x yes", check=False)
   app.switch("Show in Dock", True)
   pictures = {}
   for title in ("CPU", "RAM", "GPU", "All"):

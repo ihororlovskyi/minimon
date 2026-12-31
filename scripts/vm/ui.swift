@@ -44,7 +44,8 @@ func roots(_ app: AXUIElement) -> [AXUIElement] {
   for name in ["AXExtrasMenuBar", kAXMenuBarAttribute] {
     if let bar = attribute(app, name) { result.append(bar as! AXUIElement) }
   }
-  return result
+  // The Dock has neither windows nor a menu bar.
+  return result.isEmpty ? elements(app, kAXChildrenAttribute) : result
 }
 
 func describe(_ element: AXUIElement, depth: Int) -> [String: Any] {
