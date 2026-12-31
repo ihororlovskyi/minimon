@@ -12,6 +12,11 @@ app is in `Sources/minimon`, the tests in `Tests/minimonTests`.
    project.
 1. A pushed `v*` tag publishes a release with the notes of its version from `CHANGELOG.md` and updates
    the Homebrew cask, so push a tag only when the user asks.
+1. To test the app in a disposable macOS VM run `scripts/vm-test.sh run --candidate <.app or ZIP>` from
+   the root of this repository (`scripts/build-release.sh <version>` builds the ZIP). It gives the app
+   its permissions in the VM without a password or a person; `open` keeps the VM in a window for a manual
+   check. It needs Tart and a checkout of macOS Hub, `ihororlovskyi/macos-aiassist`: on a new Mac start
+   with `scripts/vm-test.sh setup`. Requirements and limits are in `vm/README.md` of the hub.
 
 ## Git and replies
 
