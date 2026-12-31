@@ -149,9 +149,14 @@ class VM:
         raise Refused(f"A VM {self.name} already exists.")
       # Set before: a clone that was interrupted has to go too. The lock says that nobody else makes this name now.
       self.created = True
-      result = tart("clone", self.template, self.name, timeout=600)
-    if result.returncode:
-      raise Refused("tart clone: " + result.stderr.decode())
+      try:
+        result = tart("clone", self.template, self.name, timeout=600)
+        if result.returncode:
+          raise Refused("tart clone: " + result.stderr.decode())
+      except BaseException:
+        # Still under the lock: a moment later the name could belong to somebody else.
+        self.destroy()
+        raise
     options = ["--no-clipboard", "--no-audio"] + ([] if self.window else ["--no-graphics"])
     self.launch(options)
     try:

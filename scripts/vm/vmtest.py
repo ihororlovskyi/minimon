@@ -221,6 +221,11 @@ def disposable(vm, report, template):
     report.facts["test clone deleted"] = vm.name not in machines()
 
 
+def note_version(report, vm, app):
+  report.facts["candidate version"], report.facts["candidate commit"] = found = identity(app_info(vm, app))
+  return ", ".join(map(str, found))
+
+
 def finish(report, output):
   report.facts["finished"] = time.strftime("%Y-%m-%d %H:%M:%S %z")
   report.save()
@@ -243,8 +248,8 @@ def run(args, output, work):
       report.check("open", "first open through Finder", not_in_ready)
     else:
       ready, there = first_install(report, vm, app), "install"
-    if not archive and report.result(there) == "passed":
-      report.facts["candidate version"], report.facts["candidate commit"] = identity(app_info(vm, app))
+    if not archive:
+      report.check("version", "version and commit of the app", lambda: note_version(report, vm, app), [there])
     ready = update(report, vm, app, archive, ready)
     report.check("restart", "restart of macOS and login", lambda: restart(vm, app), [ready])
     report.check("uninstall", "uninstall with Homebrew", lambda: uninstall(vm, app), [there])

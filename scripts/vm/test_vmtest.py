@@ -113,12 +113,35 @@ class CloneTest(unittest.TestCase):
       vm.destroy()
     return calls
 
-  def test_an_interrupted_clone_is_deleted(self):
-    vm = tartvm.VM("base", "vmtest-x", "/tmp")
-    with mock.patch.object(tartvm, "machines", return_value={}), \
-         mock.patch.object(tartvm, "tart", side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
-      vm.start()
-    self.assertIn(("delete", "vmtest-x"), self.destroy(vm))
+  def test_a_clone_that_did_not_work_is_cleaned_up_under_the_lock(self):
+    """Afterwards the name can belong to somebody else, so this object must not act on it any more."""
+    for error, left in ((KeyboardInterrupt, True), (subprocess.TimeoutExpired("tart", 600), True), (None, False)):
+      known, locked, deleted = {}, [], []
+
+      @contextlib.contextmanager
+      def lock():
+        locked.append(True)
+        yield
+        locked.clear()
+
+      def tart(command, *names, **_):
+        if command == "clone":
+          known.update({names[-1]: {}} if left else {})
+          if error:
+            raise error
+          return mock.Mock(returncode=1, stderr=b"no")
+        if command == "delete":
+          deleted.append(bool(locked))
+          known.clear()
+        return mock.Mock(returncode=0, stderr=b"")
+
+      vm = tartvm.VM("base", "vmtest-x", "/tmp")
+      with mock.patch.object(tartvm, "machines", side_effect=lambda: dict(known)), mock.patch.object(tartvm, "one_at_a_time", lock), \
+           mock.patch.object(tartvm, "tart", side_effect=tart):
+        with self.assertRaises((KeyboardInterrupt, subprocess.TimeoutExpired, tartvm.Refused)):
+          vm.start()
+      self.assertEqual(deleted, [True] if left else [])
+      self.assertEqual(self.destroy(vm), [])
 
   def test_a_stop_that_hangs_ends_the_process_and_deletes(self):
     vm = tartvm.VM("base", "vmtest-x", "/tmp")
@@ -290,7 +313,7 @@ class RunTest(unittest.TestCase):
   def test_a_pass_has_every_step(self):
     _, data = self.run_with()
     self.assertEqual([row["checks"][0] for row in data["functions"]],
-                     ["install", "open", "authorize", "update", "authorize-update", "restart", "uninstall"])
+                     ["install", "open", "authorize", "version", "update", "authorize-update", "restart", "uninstall"])
 
   def test_both_reports_have_one_form(self):
     app = mock.Mock(functions={"reads": ("a",)}, apart=())
