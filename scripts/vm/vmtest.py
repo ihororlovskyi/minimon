@@ -161,6 +161,14 @@ def login_for_person(vm, app):
   return "macOS asks nothing; switched off again"
 
 
+def login_page(vm):
+  """System Settings has one window: a question about a permission that is open there keeps it."""
+  if vm.element("com.apple.systempreferences", "AXButton", "Modify Settings"):
+    return "not opened, the window shows the question about a permission"
+  vm.run("open 'x-apple.systempreferences:com.apple.LoginItems-Settings.extension'")
+  return "opened"
+
+
 def restart(vm, app):
   """A real restart with a login of the test account. The app has to come back by itself."""
   start_at_login(vm, app)
@@ -323,10 +331,8 @@ def open_for_person(args, output, work):
     report.check("login", "Launch at Login", lambda: login_for_person(vm, app), [build])
     if archive or App.PERMISSIONS:
       report.check("question", "the question of macOS", app.for_person, [build])
-    # System Settings has one window: a question about a permission that is open there keeps it.
-    if report.result(build) == "passed" and report.result("login") == "skipped" and \
-       not vm.element("com.apple.systempreferences", "AXButton", "Modify Settings"):
-      vm.run("open 'x-apple.systempreferences:com.apple.LoginItems-Settings.extension'", check=False)
+    if report.result(build) == "passed" and report.result("login") == "skipped":
+      report.check("page", "the place to approve Launch at Login", lambda: login_page(vm))
     keep = report.result(there) == "passed" and not report.counts()["failed"]
   finally:
     report.vm = None

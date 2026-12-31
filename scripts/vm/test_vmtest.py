@@ -335,6 +335,13 @@ class KeepTest(unittest.TestCase):
       app.new_build.assert_not_called()
       vm.destroy.assert_not_called()
 
+  def test_open_reports_a_window_that_cannot_be_read(self):
+    self.shown, self.archive = ["Approval Required"], "candidate.zip"
+    vm, app = mock.Mock(), mock.Mock(hosts=())
+    vm.element.side_effect = tartvm.Failed("the connection is lost")
+    self.assertEqual(self.clone(vmtest.open_for_person, app, vm), 1)
+    vm.destroy.assert_called_once()
+
   def test_open_of_the_ready_vm_stays(self):
     vm, app = mock.Mock(), mock.Mock(hosts=())
     with mock.patch.object(vmtest, "installed", return_value="0.0.1"):
