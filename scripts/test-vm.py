@@ -145,7 +145,8 @@ def uptime(app):
 
 def counter(vm):
   """The counter the app reads, or None."""
-  values = re.findall(r'"Device Utilization %"=(\d+)', vm.run("ioreg -r -c IOAccelerator -l", check=False).text)
+  # Without check a command that failed would look like a missing counter.
+  values = re.findall(r'"Device Utilization %"=(\d+)', vm.run("ioreg -r -c IOAccelerator -l").text)
   return max(map(int, values)) if values else None
 
 
@@ -190,7 +191,9 @@ def capture(app, item, name):
 
 
 def difference(one, two):
-  return 1.0 if len(one) != len(two) else sum(a != b for a, b in zip(one, two)) / len(one)
+  if len(one) != len(two):
+    raise Failed(f"two pictures have different sizes: {len(one)} and {len(two)} bytes")
+  return sum(a != b for a, b in zip(one, two)) / len(one)
 
 
 def drawn_apart(chart, values):
@@ -204,7 +207,9 @@ def drawn_apart(chart, values):
 
 def modes(app):
   def icon():
-    return capture(app, app.vm.element(app.bundle, "AXMenuBarItem", ""), "icon")
+    # One width for all pictures: that of the three metrics. A wider number must not count as a chart.
+    item = app.vm.element(app.bundle, "AXMenuBarItem", "")
+    return capture(app, {**item, "w": 110}, "icon")
 
   for metric in METRICS:
     choose(app, f"Menu Bar: {metric}", "Value")
@@ -320,9 +325,11 @@ def updates(app):
   vm = app.vm
   address = vm.run("curl -fsS -o /dev/null -w '%{redirect_url}' https://github.com/ihororlovskyi/minimon/releases/latest").text
   latest = [int(part) for part in address.rsplit("/", 1)[1].lstrip("v").split(".")]
-  own = [int(part) for part in vmtest.app_info(vm, app)["CFBundleShortVersionString"].split(".")]
-  expected = (" is ready to install." if own < latest else "This version is newer than the latest stable release." if own > latest
-              else "MiniMon is up to date.")
+  info = vmtest.app_info(vm, app)
+  own = [int(part) for part in info["CFBundleShortVersionString"].split(".")]
+  # A release candidate is older than the release of the same number.
+  expected = (" is ready to install." if own < latest or (own == latest and "AppPrerelease" in info)
+              else "This version is newer than the latest stable release." if own > latest else "MiniMon is up to date.")
   app.menu("Check for Updates…")
 
   def answer():

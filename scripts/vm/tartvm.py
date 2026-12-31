@@ -11,6 +11,7 @@ from pathlib import Path
 import shutil
 import signal
 import subprocess
+import sys
 import tempfile
 import time
 
@@ -154,8 +155,12 @@ class VM:
         if result.returncode:
           raise Refused("tart clone: " + result.stderr.decode())
       except BaseException:
-        # Still under the lock: a moment later the name could belong to somebody else.
-        self.destroy()
+        try:
+          self.destroy()
+        except (Failed, subprocess.TimeoutExpired, OSError) as reason:
+          print(f"The clone {self.name} may be left: {reason}", file=sys.stderr)
+        # Never try again without the lock: a moment later the name could belong to somebody else.
+        self.created = False
         raise
     options = ["--no-clipboard", "--no-audio"] + ([] if self.window else ["--no-graphics"])
     self.launch(options)

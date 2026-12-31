@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Tests the app of this repository in a disposable macOS VM, with what it needs and without a person.
+"""Tests the app of this repository in a disposable macOS VM.
 
   setup [--download]      once on a new Mac: the clean VM, and what is still missing
   doctor                  what is ready on this Mac; starts nothing
@@ -7,7 +7,9 @@
   functional [--candidate WHAT]
                           the functions: scripts/test-vm.py, which also takes a commit
   open [--candidate PATH] the same installation in a window, for a person; the VM stays
-  prepare                 keeps a stopped VM with the released app installed and authorized
+  prepare [--candidate PATH]
+                          keeps a stopped VM with the released app, or with PATH, installed and authorized. When macOS asks
+                          for an administrator, a person answers in the window of this VM, once
 
 run and open take --profile ready, which starts from the VM of prepare instead of the clean one. --wait MINUTES waits
 while two other VMs run. --template NAME takes another clean VM than the one in app.py.
@@ -34,10 +36,12 @@ from account import OLDER, PASSWORD, USERNAME, username  # noqa: E402
 from app import App  # noqa: E402
 from functional import CODES, functional, save_verdict  # noqa: E402
 from tartvm import (Busy, Failed, GIB, MIN_FREE_DISK, Refused, Report, Skipped, VM, check_host, check_mac, fingerprint,  # noqa: E402
-                    free_disk, machines, tart, tart_path, wait_for_slot)
+                    free_disk, machines, one_at_a_time, tart, tart_path, wait_for_slot)
 
 ROOT = Path(__file__).resolve().parent.parent.parent
 READY = f"vmtest-{App.cask}-ready"
+
+WORKS = "the app has the permissions and keys it needs"
 
 GATEKEEPER = "com.apple.coreservices.uiagent"
 # The image is about 30 GB to download, and the VM made from it takes about as much again.
@@ -144,7 +148,7 @@ def restart(vm, app):
   if vm.run("stat -f %Su /dev/console").text != username():
     raise Failed("the test account is not logged in after the restart")
   vm.wait_for("the app starts at login", app.running, 60)
-  return "restarted, logged in, the app started by itself; " + app.confirm()
+  return "restarted, logged in, the app started by itself"
 
 
 def uninstall(vm, app):
@@ -155,21 +159,23 @@ def uninstall(vm, app):
   return "removed"
 
 
-def first_install(report, vm, app):
-  """The released app in the clean VM, up to the point where it may do its work."""
+def first_install(report, vm, app, candidate=None, authorize=None):
+  """The released app, or a candidate, in the clean VM, up to the point where it may do its work."""
   if app.hosts:
     report.check("hosts", "no way to the real service", lambda: block_hosts(vm, app.hosts))
-  report.check("install", "released version from Homebrew", lambda: install_release(vm, app), ["hosts"] if app.hosts else [])
-  report.check("open", "first open through Finder", lambda: open_past_gatekeeper(vm, app), ["install"])
-  report.check("authorize", "authorization without a password", app.authorize, ["open"])
-  return "authorize"
+  needs = ["hosts"] if app.hosts else []
+  if candidate:
+    report.check("install", "the candidate", lambda: install_candidate(vm, app, candidate), needs)
+  else:
+    report.check("install", "released version from Homebrew", lambda: install_release(vm, app), needs)
+    report.check("open", "first open through Finder", lambda: open_past_gatekeeper(vm, app), ["install"])
+  report.check("authorize", WORKS, authorize or app.authorize, ["install" if candidate else "open"])
 
 
 def from_ready(report, vm, app):
   """A clone of the VM of `prepare`: nothing is installed or allowed again."""
   report.check("installed", "the app is installed already", lambda: installed(vm, app))
-  report.check("authorize", "authorization kept by the clone", app.confirm, ["installed"])
-  return "authorize"
+  report.check("authorize", WORKS + ", kept by the clone", app.confirm, ["installed"])
 
 
 def not_in_ready():
@@ -179,8 +185,7 @@ def not_in_ready():
 def update(report, vm, app, archive, needs):
   report.check("update", "a new build replaces it",
                lambda: install_candidate(vm, app, archive) if archive else rebuild(vm, app), [needs])
-  report.check("authorize-update", "new build: authorization without a password", app.new_build, ["update"])
-  return "authorize-update"
+  report.check("authorize-update", WORKS + " after the update", app.new_build, ["update"])
 
 
 # Commands
@@ -198,7 +203,8 @@ def start(args, output, work, window=False, name=None):
   if archive:
     facts["candidate version"], facts["candidate commit"] = identity(info)
     facts["candidate archive sha256"] = subprocess.check_output(["shasum", "-a", "256", str(archive)]).decode().split()[0]
-  vm = (App.window_vm if window else VM)(template, name or f"vmtest-{App.cask}-{time.strftime('%y%m%d-%H%M%S')}", output, window)
+  # Nobody listens to the VM of `prepare`, which has a name.
+  vm = (App.window_vm if window and not name else VM)(template, name or f"vmtest-{App.cask}-{time.strftime('%y%m%d-%H%M%S')}", output, window)
   return vm, App(vm), Report(output, facts), archive, template
 
 
@@ -243,20 +249,26 @@ def run(args, output, work):
   vm, app, report, archive, template = start(args, output, work)
   with disposable(vm, report, template):
     if args.profile == "ready":
-      ready, there = from_ready(report, vm, app), "installed"
+      from_ready(report, vm, app)
+      there = "installed"
       report.check("install", "released version from Homebrew", not_in_ready)
       report.check("open", "first open through Finder", not_in_ready)
     else:
-      ready, there = first_install(report, vm, app), "install"
+      first_install(report, vm, app)
+      there = "install"
     if not archive:
       report.check("version", "version and commit of the app", lambda: note_version(report, vm, app), [there])
-    ready = update(report, vm, app, archive, ready)
-    report.check("restart", "restart of macOS and login", lambda: restart(vm, app), [ready])
+    # An app that still waits for a person can be updated, started at login and removed all the same.
+    update(report, vm, app, archive, there)
+    report.check("restart", "restart of macOS and login", lambda: restart(vm, app), ["update"])
+    report.check("authorize-restart", WORKS + " after the restart", app.confirm, ["restart", "authorize-update"])
     report.check("uninstall", "uninstall with Homebrew", lambda: uninstall(vm, app), [there])
   code = finish(report, output)
   result = next(word for word, number in CODES.items() if number == code)
   rows = [{"function": item["title"], "result": item["result"], "checks": [item["id"]]} for item in report.items]
   print(save_verdict(output, "Lifecycle", App, result, code, rows, report.facts))
+  for title in App.apart:
+    print(f"APART   {title}")
   print(f"Lifecycle {result}\nFunctional NOT RUN: scripts/vm-test.sh functional")
   return code
 
@@ -291,14 +303,15 @@ def shut_down(vm, app):
 def prepare(args, output, work):
   if READY in machines():
     raise Refused(f"{READY} exists. To make a new one delete it yourself: tart delete {READY}")
-  vm, app, report, _, _ = start(args, output, work, name=READY)
+  person = bool(App.PERMISSIONS)
+  vm, app, report, archive, _ = start(args, output, work, window=person, name=READY)
   keep = False
   try:
     vm.start()
     report.vm = vm
-    ready = first_install(report, vm, app)
+    first_install(report, vm, app, archive, app.ask_person if person else None)
     report.vm = None
-    keep = report.check("keep", "the VM is shut down and kept", lambda: shut_down(vm, app), [ready])
+    keep = report.check("keep", "the VM is shut down and kept", lambda: shut_down(vm, app), ["authorize"])
   finally:
     report.vm = None
     if not keep:
@@ -311,17 +324,24 @@ def prepare(args, output, work):
 
 def setup(args):
   template, image = args.template, App.image
+  downloaded = image in machines("oci")
   if template in machines():
     print(f"Kept the VM {template}")
   elif not args.download:
     raise Refused(f"no VM {template}. `setup --download` gets {image}, about 30 GB, and makes it.")
   else:
     # A VM shares the blocks of a downloaded image until it writes.
-    needed = MIN_FREE_DISK if image in machines("oci") else DOWNLOAD_DISK
+    needed = MIN_FREE_DISK if downloaded else DOWNLOAD_DISK
     if free_disk() < needed:
       raise Refused(f"{free_disk() / GIB:.0f} GiB free on disk, {needed / GIB:.0f} needed for the image and the VM")
-    print(f"Making {template} from {image}" + ("" if needed == MIN_FREE_DISK else ", a download of about 30 GB"), flush=True)
-    result = tart("clone", image, template)
+    print(f"Making {template} from {image}" + ("" if downloaded else ", a download of about 30 GB"), flush=True)
+    # The download is long and makes no VM, so nobody has to wait for it.
+    if not downloaded and (result := tart("pull", image)).returncode:
+      raise Refused("tart pull: " + result.stderr.decode()[-1000:])
+    with one_at_a_time():
+      if template in machines():
+        raise Refused(f"A VM {template} already exists.")
+      result = tart("clone", image, template)
     if result.returncode:
       raise Refused("tart clone: " + result.stderr.decode()[-1000:])
   return doctor(args)
@@ -367,8 +387,9 @@ def main():
       command.add_argument("--download", action="store_true", help="get the image of macOS, about 30 GB")
     if name in ("run", "functional", "open", "prepare"):
       command.add_argument("--wait", type=float, metavar="MINUTES", help="wait while two other VMs run")
-    if name in ("run", "open"):
+    if name in ("run", "open", "prepare"):
       command.add_argument("--candidate", metavar="PATH", help="an .app or its ZIP")
+    if name in ("run", "open"):
       command.add_argument("--profile", choices=["clean", "ready"])
     if name == "functional":
       command.add_argument("--candidate", metavar="WHAT", help="a commit, an .app or its ZIP; without it the last commit")

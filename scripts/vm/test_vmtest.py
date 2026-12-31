@@ -143,6 +143,35 @@ class CloneTest(unittest.TestCase):
       self.assertEqual(deleted, [True] if left else [])
       self.assertEqual(self.destroy(vm), [])
 
+  def test_a_clone_that_cannot_be_deleted_is_not_tried_again_without_the_lock(self):
+    vm = tartvm.VM("base", "vmtest-x", "/tmp")
+    answers = {"clone": mock.Mock(returncode=1, stderr=b"no"), "stop": mock.Mock(returncode=0), "delete": mock.Mock(returncode=1, stderr=b"busy")}
+    with mock.patch.object(tartvm, "machines", side_effect=[{}, {"vmtest-x": {}}]), \
+         mock.patch.object(tartvm, "one_at_a_time", contextlib.nullcontext), \
+         mock.patch.object(tartvm, "tart", side_effect=lambda command, *_, **__: answers[command]), \
+         contextlib.redirect_stderr(io.StringIO()) as errors, self.assertRaises(tartvm.Refused):
+      vm.start()
+    self.assertIn("vmtest-x may be left", errors.getvalue())
+    self.assertEqual(self.destroy(vm), [])
+
+  def test_setup_makes_its_vm_under_the_lock_and_downloads_without_it(self):
+    calls, locked = [], []
+
+    @contextlib.contextmanager
+    def lock():
+      locked.append(True)
+      yield
+      locked.clear()
+
+    def tart(command, *_, **__):
+      calls.append((command, bool(locked)))
+      return mock.Mock(returncode=0)
+
+    with mock.patch.multiple(vmtest, machines=mock.Mock(return_value={}), one_at_a_time=lock, tart=tart, doctor=mock.DEFAULT,
+                             free_disk=mock.Mock(return_value=vmtest.DOWNLOAD_DISK)), contextlib.redirect_stdout(io.StringIO()):
+      vmtest.setup(mock.Mock(template="base", download=True))
+    self.assertEqual(calls, [("pull", False), ("clone", True)])
+
   def test_a_stop_that_hangs_ends_the_process_and_deletes(self):
     vm = tartvm.VM("base", "vmtest-x", "/tmp")
     vm.created, vm.process = True, mock.Mock()
@@ -232,6 +261,16 @@ class ElementsTest(unittest.TestCase):
       vm.elements("x")
 
 
+class RulesTest(unittest.TestCase):
+  def test_no_script_changes_how_macos_asks(self):
+    """A question of macOS for an administrator is for a person, also in a VM that is deleted afterwards."""
+    here = Path(__file__).resolve()
+    for path in [here.parent.parent / "test-vm.py", *here.parent.glob("*")]:
+      if path.is_file() and path != here:
+        for sign in (b"authorizationdb", b"--master-disable", b"--global-disable", b"INSERT INTO access"):
+          self.assertFalse(sign in path.read_bytes(), f"{path.name} has {sign.decode()}")
+
+
 class KeepTest(unittest.TestCase):
   """Which VMs stay after `open` and `prepare`."""
 
@@ -298,6 +337,11 @@ class RunTest(unittest.TestCase):
       self.assertEqual((got, data["verdict"], data["exit code"]), (code, result, code))
       self.assertEqual(data["kind"], "Lifecycle")
 
+  def test_an_app_that_waits_for_a_person_is_still_updated_started_and_removed(self):
+    _, data = self.run_with(tartvm.Skipped("a password"))
+    results = {row["checks"][0]: row["result"] for row in data["functions"]}
+    self.assertEqual({name for name, result in results.items() if result == "skipped"}, {"authorize"})
+
   def test_a_clone_left_behind_or_a_changed_template_is_a_failure(self):
     self.assertEqual(self.run_with(known=["vmtest-x"])[0], 1)
     self.assertEqual(self.run_with(changed=True)[0], 1)
@@ -313,7 +357,8 @@ class RunTest(unittest.TestCase):
   def test_a_pass_has_every_step(self):
     _, data = self.run_with()
     self.assertEqual([row["checks"][0] for row in data["functions"]],
-                     ["install", "open", "authorize", "version", "update", "authorize-update", "restart", "uninstall"])
+                     ["install", "open", "authorize", "version", "update", "authorize-update", "restart", "authorize-restart",
+                      "uninstall"])
 
   def test_both_reports_have_one_form(self):
     app = mock.Mock(functions={"reads": ("a",)}, apart=())
