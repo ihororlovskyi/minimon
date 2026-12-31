@@ -12,17 +12,66 @@ import unittest
 from unittest import mock
 
 sys.dont_write_bytecode = True
+import account
 from app import App
 import functional
 import tartvm
 import vmtest
 
 
+class AccountTest(unittest.TestCase):
+  """The test account comes from a file that Git ignores, and its values are never shown."""
+  GOOD = "OTHER=hunter1\nTART_USERNAME=guest\nTART_USER_PASSWORD='hunter2'\n"
+
+  def username(self, text=GOOD, ignored=".env\n", worktree=False):
+    with tempfile.TemporaryDirectory() as folder:
+      root = Path(folder).resolve() / "main"
+      root.mkdir()
+      git = ["git", "-C", str(root), "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false"]
+      (root / ".gitignore").write_text(ignored)
+      for command in (["init", "-q"], ["add", ".gitignore"], ["commit", "-q", "--no-verify", "-m", "t"],
+                      ["worktree", "add", "-q", "--detach", str(root.parent / "linked")]):
+        subprocess.run([*git, *command], check=True, capture_output=True)
+      if text is not None:
+        (root / ".env").mkdir()
+        (root / account.FILE).write_text(text)
+      with mock.patch.object(account, "ROOT", root.parent / "linked" if worktree else root):
+        return account.username()
+
+  def test_name_from_the_file_of_the_repository(self):
+    self.assertEqual(self.username(), "guest")
+    self.assertEqual(self.username(worktree=True), "guest")
+
+  def refusal(self, **options):
+    with self.assertRaises(tartvm.Refused) as caught:
+      self.username(**options)
+    self.assertNotIn("hunter", str(caught.exception))
+    return str(caught.exception)
+
+  def test_a_missing_file_or_name_is_explained(self):
+    self.assertIn("mkdir -p .env", self.refusal(text=None))
+    self.assertIn("no TART_USER_PASSWORD", self.refusal(text="TART_USERNAME=guest\nTART_USER_PASSWORD=\n"))
+    self.assertIn("no TART_USERNAME, only TART_USER_NAME", self.refusal(text="TART_USER_NAME=hunter3\nTART_USER_PASSWORD=hunter2\n"))
+
+  def test_a_file_that_git_would_take_is_refused(self):
+    self.assertIn("does not ignore", self.refusal(ignored="build/\n"))
+
+  def test_the_user_of_this_mac_is_refused(self):
+    with mock.patch.object(account.getpass, "getuser", return_value="guest"):
+      self.assertIn("user of this Mac", self.refusal())
+
+  def test_no_vm_starts_without_the_account(self):
+    with mock.patch.object(tartvm, "username", side_effect=tartvm.Refused("no account")), \
+         mock.patch.object(tartvm, "tart") as tart, self.assertRaises(tartvm.Refused):
+      tartvm.check_host("base")
+    tart.assert_not_called()
+
+
 class HostTest(unittest.TestCase):
   def test_a_third_vm_is_refused(self):
     known = {"base": {"State": "stopped"}, "a": {"State": "running"}, "b": {"State": "running"}}
     with mock.patch.object(tartvm, "machines", return_value=known), self.assertRaises(tartvm.Refused) as caught:
-      tartvm.check_host("base")
+      tartvm.check_mac("base")
     self.assertIn("a and b", str(caught.exception))
 
   def test_waiting_ends_without_touching_a_vm(self):
@@ -219,7 +268,8 @@ class FunctionalTest(unittest.TestCase):
     self.assertTrue(App.functions and App.apart)
     for title, checks in App.functions.items():
       for name in checks:
-        self.assertIn(f'"{name}"', script, title)
+        # Some scripts put "stable-" or "candidate-" in front of the name of a check.
+        self.assertTrue(any(f'"{word}"' in script for word in (name, name.partition("-")[2])), (title, name))
 
 
 class LauncherTest(unittest.TestCase):

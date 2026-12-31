@@ -404,7 +404,7 @@ def main():
     return 2
   finally:
     shutil.rmtree(work, ignore_errors=True)
-    (output / ".ui").unlink(missing_ok=True)
+    shutil.rmtree(output / ".tools", ignore_errors=True)
 
 
 if __name__ == "__main__":

@@ -10,15 +10,24 @@ Everything the tests need is in this repository.
 
 1. An Apple Silicon Mac, Xcode, and [Tart](https://tart.run). Tart is found in `PATH`,
    `/Applications` and `~/Applications`, or through the variable `TART`.
-2. From the root of the repository:
+2. The test account of the VM in the file `.env/.env`, which Git ignores. In the root of the main checkout:
+
+   ```sh
+   mkdir -p .env && (umask 077; printf 'TART_USERNAME=\nTART_USER_PASSWORD=\n' >> .env/.env)
+   ```
+
+   Then write the two values into the file with an editor. They belong to the account inside the VM, which the
+   [documentation of the image](https://github.com/cirruslabs/macos-image-templates) names. Never use an account of your Mac.
+3. From the root of the repository:
 
    ```sh
    scripts/vm-test.sh setup --download  # once: the image of macOS (about 30 GB) and the clean VM made from it
-   scripts/vm-test.sh doctor            # what is ready; starts nothing
+   scripts/vm-test.sh doctor            # what is ready, by names and without values; starts nothing
    ```
 
-There is nothing to configure and no secret: the VM is described in [app.py](app.py), and its account `admin` exists only in the
-image.
+Nothing starts without the file. The tests read the name from it and compare it with the user of the guest. Of the password they
+only check that it is there: nothing they do needs it, and they never type, print or copy it. It is for a person who works in
+the window of `open`. The VM itself is described in [app.py](app.py).
 
 ## Every day
 
@@ -65,17 +74,21 @@ memory. MiniMon needs no permission.
 A VM either has a counter of the GPU load or has none, so one of the checks `gpu` and `gpu-missing` is always skipped and the
 verdict is at best `INCOMPLETE`. Check the other half on a Mac.
 
-
 ## Rules
 
-1. Never put a real account, key or password into the VM or into a test.
+1. Never put a real account, key or password into the VM or into a test, and never print or commit a value of `.env/.env`.
 2. Never run the commands of these scripts that change the guest on a Mac.
 3. The clean VM is only cloned. The tests refuse to start when it is running.
-4. What was skipped is not tested, whatever the reason is.
+4. When macOS wants a person, do not get around it: the check is `skipped`, and the report names it.
+5. What was skipped is not tested, whatever the reason is.
 
-## Later: CI on a Mac of its own
+## CI
 
-GitHub's runners cannot start a VM, so nothing here runs in CI now. On a dedicated Apple Silicon Mac the same commands work
+`python3 scripts/vm/test_vmtest.py` tests the runner itself, its verdicts, its reports and what it leaves behind. It needs no VM
+and no `.env/.env`, runs in the CI of every pull request, and a failure makes the CI red. GitHub's runners cannot start a VM, so
+`run` and `functional` are a stage of their own on an Apple Silicon Mac. A green CI is no proof of them.
+
+Later that Mac can be a runner of its own. On a dedicated Apple Silicon Mac the same commands work
 without a person: `doctor` ends with 2 while something is missing, `--wait` queues, the exit codes are above, and `build/vm`
 is the artifact to keep. The user of that Mac has to be logged in. Run one job at a time, and never one for a pull request of a
 stranger: a build runs its code on that Mac before the VM starts.
@@ -85,4 +98,5 @@ stranger: a build runs its code on that Mac before the VM starts.
 1. `vmtest.py` is the command, `tartvm.py` the VM and the report, `ui.swift` looks at windows and presses keys inside the guest.
 2. `functional.py` starts `scripts/test-vm.py` and judges its report. The contract of that script is at its top.
 3. `app.py` is what is special about MiniMon.
-4. After a change run `python3 scripts/vm/test_vmtest.py`, which needs no VM, then `run` and `functional`.
+4. `account.py` reads `.env/.env`.
+5. After a change run `python3 scripts/vm/test_vmtest.py`, then `run` and `functional`.

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Tests the app of this repository in a disposable macOS VM, with what it needs and without a person.
 
-  setup [--download]      once on a new Mac: the clean VM
+  setup [--download]      once on a new Mac: the clean VM, and what is still missing
   doctor                  what is ready on this Mac; starts nothing
   run [--candidate PATH]  the life cycle: install, permissions, update to PATH (an .app or its ZIP), restart, uninstall
   functional [--candidate WHAT]
@@ -30,9 +30,10 @@ import tempfile
 import time
 
 sys.dont_write_bytecode = True
+from account import PASSWORD, USERNAME, username  # noqa: E402
 from app import App  # noqa: E402
 from functional import CODES, functional, save_verdict  # noqa: E402
-from tartvm import (Busy, Failed, GIB, GUEST_USER, MIN_FREE_DISK, Refused, Report, VM, check_host, fingerprint,  # noqa: E402
+from tartvm import (Busy, Failed, GIB, MIN_FREE_DISK, Refused, Report, VM, check_host, check_mac, fingerprint,  # noqa: E402
                     free_disk, machines, tart, tart_path, wait_for_slot)
 
 ROOT = Path(__file__).resolve().parent.parent.parent
@@ -130,9 +131,8 @@ def restart(vm, app):
   """A real restart with a login of the test account. The app has to come back by itself."""
   app.start_at_login()
   vm.reboot()
-  console = vm.run("stat -f %Su /dev/console").text
-  if console != GUEST_USER:
-    raise Failed(f"{console} has the screen after the restart, not {GUEST_USER}")
+  if vm.run("stat -f %Su /dev/console").text != username():
+    raise Failed("the test account is not logged in after the restart")
   vm.wait_for("the app starts at login", app.running, 60)
   return "restarted, logged in, the app started by itself; " + app.confirm()
 
@@ -184,7 +184,7 @@ def start(args, output, work, window=False, name=None):
   if archive:
     facts["candidate version"], facts["candidate commit"] = identity(info)
     facts["candidate archive sha256"] = subprocess.check_output(["shasum", "-a", "256", str(archive)]).decode().split()[0]
-  vm = VM(template, name or f"vmtest-{App.cask}-{time.strftime('%y%m%d-%H%M%S')}", output, window)
+  vm = (App.window_vm if window else VM)(template, name or f"vmtest-{App.cask}-{time.strftime('%y%m%d-%H%M%S')}", output, window)
   return vm, App(vm), Report(output, facts), archive, template
 
 
@@ -317,11 +317,12 @@ def doctor(args):
     return "swiftc"
 
   def host():
-    check_host(args.template)
+    check_mac(args.template)
     return f"a VM can start, {free_disk() / GIB:.0f} GiB of disk free, {MIN_FREE_DISK / GIB:.0f} needed"
 
   look("Tart", tart_path)
   look("compiler", compiler)
+  look("test account", lambda: username() and f"{USERNAME} and {PASSWORD} are set, Git ignores the file")
   look("host", host)
   return 2 if problems else 0
 
@@ -366,7 +367,7 @@ def main():
     return 2
   finally:
     shutil.rmtree(work, ignore_errors=True)
-    (output / ".ui").unlink(missing_ok=True)
+    shutil.rmtree(output / ".tools", ignore_errors=True)
 
 
 if __name__ == "__main__":

@@ -12,10 +12,10 @@ import subprocess
 import tempfile
 import time
 
+from account import Refused, username
+
 HERE = Path(__file__).resolve().parent
-# The account of the published images of Cirrus Labs. It exists only inside a VM.
-GUEST_USER = "admin"
-GUEST_DIR = f"/Users/{GUEST_USER}/vm-test"
+GUEST_DIR = "/Users/Shared/vm-test"
 GIB = 1024 ** 3
 MIN_FREE_DISK = 10 * GIB
 STOP_FREE_DISK = 5 * GIB
@@ -32,10 +32,6 @@ class Skipped(Exception):
 
 class NotApplicable(Skipped):
   """This version of the app does not have what the check looks at. Nothing is left untested."""
-
-
-class Refused(Exception):
-  """The host is not ready. Nothing was started."""
 
 
 class Busy(Refused):
@@ -77,7 +73,8 @@ def fingerprint(name):
 def free_disk():
   """The least free of the volumes a run writes to: the VMs, the temporary files and the reports."""
   places = [disk_image("").parent, Path(tempfile.gettempdir()), HERE]
-  return min(shutil.disk_usage(place).free for place in places)
+  # A Mac without a VM has no folder for them yet.
+  return min(shutil.disk_usage(next(folder for folder in (place, *place.parents) if folder.exists())).free for place in places)
 
 
 def running():
@@ -97,7 +94,13 @@ def wait_for_slot(minutes):
 
 
 def check_host(template):
-  """Stops before anything starts when the Mac has no room or the template is in use."""
+  """Stops before anything starts when the test account is not set up or the Mac is not ready."""
+  username()
+  return check_mac(template)
+
+
+def check_mac(template):
+  """The Mac needs room for one more VM, and nobody may use the template."""
   known = machines()
   if template not in known:
     raise Refused(f"No VM {template}. Make it once: scripts/vm-test.sh setup --download")
@@ -135,40 +138,49 @@ class VM:
       raise Refused("tart clone: " + result.stderr.decode())
     self.created = True
     options = ["--no-clipboard", "--no-audio"] + ([] if self.window else ["--no-graphics"])
-    log = open(self.output / "tart.log", "ab")
-    # A session of its own: Control-C reaches this script, which then stops the VM in order.
-    self.process = subprocess.Popen([tart_path(), "run", *options, self.name], stdin=subprocess.DEVNULL,
-                                    stdout=log, stderr=log, start_new_session=True)
+    self.launch(options)
     try:
       self.wait_for_desktop()
     except Failed as reason:
       # For example another session took the last place a moment earlier.
       raise Refused(str(reason))
-    user = self.run("id -un").text
-    if user != GUEST_USER:
-      raise Refused(f"the guest runs as {user}, not as {GUEST_USER}: {self.template} is made from another image")
+    if self.run("id -un").text != username():
+      raise Refused(f"the guest is logged in as another user than TART_USERNAME of .env/.env, or {self.template} is made from another image")
+
+  def launch(self, options):
+    log = open(self.output / "tart.log", "ab")
+    # A session of its own: Control-C reaches this script, which then stops the VM in order.
+    self.process = subprocess.Popen([tart_path(), "run", *options, self.name], stdin=subprocess.DEVNULL,
+                                    stdout=log, stderr=log, start_new_session=True)
+
+  def stopped(self):
+    return self.process.poll() is not None
 
   def wait_for_desktop(self, seconds=240):
     deadline = time.monotonic() + seconds
     while time.monotonic() < deadline:
-      if self.process.poll() is not None:
+      if self.stopped():
         raise Failed("the VM stopped: " + (self.output / "tart.log").read_text(errors="replace").strip()[-300:])
       try:
         if self.run("pgrep -x Dock && pgrep -x Finder", timeout=10, check=False).returncode == 0:
           time.sleep(5)
-          self.install_driver()
+          self.install_tools()
           return
       except subprocess.TimeoutExpired:
         pass
       time.sleep(3)
     raise Failed(f"No desktop after {seconds} s")
 
-  def install_driver(self):
-    driver = self.output / ".ui"
-    if not driver.exists():
-      subprocess.run(["swiftc", "-O", "-target", "arm64-apple-macos14.0", "-o", str(driver), str(HERE / "ui.swift")],
-                     check=True, capture_output=True)
-    self.run(f"chmod 755 {self.put(driver, 'ui')}")
+  def install_tools(self):
+    """Every Swift file beside this one is a program for the guest."""
+    folder = self.output / ".tools"
+    folder.mkdir(exist_ok=True)
+    for source in sorted(HERE.glob("*.swift")):
+      tool = folder / source.stem
+      if not tool.exists():
+        subprocess.run(["swiftc", "-O", "-target", "arm64-apple-macos14.0", "-o", str(tool), str(source)],
+                       check=True, capture_output=True)
+      self.run(f"chmod 755 {self.put(tool, tool.name)}")
 
   def reboot(self):
     before = self.run("sysctl -n kern.boottime").stdout
