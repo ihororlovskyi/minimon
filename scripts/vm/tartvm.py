@@ -52,7 +52,7 @@ def tart_path():
   raise Refused("Tart not found. Install it from https://tart.run or set TART to its executable.")
 
 
-# Open files that every command of Tart gets, so that a lock among them lasts until the command ends, even without this process.
+# Open files that tart() and the process of a VM get, so that a lock among them lasts until that ends, even without this process.
 handed = ()
 
 

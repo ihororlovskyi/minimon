@@ -323,10 +323,11 @@ class KeepTest(unittest.TestCase):
 
   def test_open_leaves_the_questions_of_macos_to_the_person(self):
     self.shown, self.archive = ["Approval Required"], "candidate.zip"
-    # System Settings has one window: a question about a permission gets it.
-    for permissions, page in (((), True), (("Accessibility",), False)):
+    # System Settings has one window: a question about a permission gets it, while there is one.
+    asks = tartvm.Skipped("macOS asks")
+    for permissions, question, page in (((), asks, True), (("Accessibility",), asks, False), (("Accessibility",), None, True)):
       vm, app = mock.Mock(), mock.Mock(hosts=(), PERMISSIONS=permissions)
-      app.for_person.side_effect = tartvm.Skipped("macOS asks")
+      app.for_person.side_effect = question
       self.assertEqual(self.clone(vmtest.open_for_person, app, vm), 3)
       self.assertEqual(any("LoginItems" in str(call) for call in vm.run.call_args_list), page)
       self.assertEqual(self.order, ["install_candidate", "start_at_login", "for_person"])

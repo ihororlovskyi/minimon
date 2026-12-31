@@ -152,14 +152,7 @@ def start_at_login(vm, app):
 
 
 def login_for_person(vm, app):
-  """In a window: when macOS wants an approval, the place for it is open, unless the question about a permission needs the window."""
-  try:
-    start_at_login(vm, app)
-  except Skipped:
-    if app.PERMISSIONS:
-      raise
-    vm.run("open 'x-apple.systempreferences:com.apple.LoginItems-Settings.extension'", check=False)
-    raise
+  start_at_login(vm, app)
   app.switch("Launch at Login", False)
   return "macOS asks nothing; switched off again"
 
@@ -324,8 +317,10 @@ def open_for_person(args, output, work):
       report.check("update", "the candidate replaces it", lambda: install_candidate(vm, app, archive), [there])
       build = "update"
     report.check("login", "Launch at Login", lambda: login_for_person(vm, app), [build])
-    if archive or App.PERMISSIONS:
-      report.check("question", "the question of macOS", app.for_person, [build])
+    asked = (archive or App.PERMISSIONS) and not report.check("question", "the question of macOS", app.for_person, [build])
+    # System Settings has one window: an open question about a permission keeps it.
+    if report.result(build) == "passed" and report.result("login") == "skipped" and not (asked and app.PERMISSIONS):
+      vm.run("open 'x-apple.systempreferences:com.apple.LoginItems-Settings.extension'", check=False)
     keep = report.result(there) == "passed" and not report.counts()["failed"]
   finally:
     report.vm = None
