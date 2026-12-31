@@ -321,9 +321,11 @@ def open_for_person(args, output, work):
       report.check("update", "the candidate replaces it", lambda: install_candidate(vm, app, archive), [there])
       build = "update"
     report.check("login", "Launch at Login", lambda: login_for_person(vm, app), [build])
-    asked = (archive or App.PERMISSIONS) and not report.check("question", "the question of macOS", app.for_person, [build])
-    # System Settings has one window: an open question about a permission keeps it.
-    if report.result(build) == "passed" and report.result("login") == "skipped" and not (asked and app.PERMISSIONS):
+    if archive or App.PERMISSIONS:
+      report.check("question", "the question of macOS", app.for_person, [build])
+    # System Settings has one window: a question about a permission that is open there keeps it.
+    if report.result(build) == "passed" and report.result("login") == "skipped" and \
+       not vm.element("com.apple.systempreferences", "AXButton", "Modify Settings"):
       vm.run("open 'x-apple.systempreferences:com.apple.LoginItems-Settings.extension'", check=False)
     keep = report.result(there) == "passed" and not report.counts()["failed"]
   finally:
