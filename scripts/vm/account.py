@@ -1,7 +1,8 @@
 """The test account of the guest, from the file .env/.env of this repository, which stays out of Git.
 
 The names are TART_USERNAME and TART_USER_PASSWORD. No other line is looked at, and no value is ever printed. The password
-is only checked to be there: nothing the tests do needs it. It is for a person who works in the window of a VM.
+is only checked to be there: nothing the tests do needs it. It is for a person who works in the window of a VM. A file with the
+older name TART_USER_NAME works too, so nobody has to write it again.
 """
 import getpass
 from pathlib import Path
@@ -11,6 +12,7 @@ import subprocess
 ROOT = Path(__file__).resolve().parent.parent.parent
 FILE = ".env/.env"
 USERNAME, PASSWORD = "TART_USERNAME", "TART_USER_PASSWORD"
+OLDER = "TART_USER_NAME"
 HOW = f"""Make it once, in the root of the main checkout, and fill in the account of the guest (never one of this Mac):
   mkdir -p .env && (umask 077; printf '{USERNAME}=\\n{PASSWORD}=\\n' >> {FILE})
 The image of the VM documents its account. An agent never asks for the values and never prints them."""
@@ -43,6 +45,7 @@ def username():
     name, found, value = line.strip().removeprefix("export ").partition("=")
     if found and re.fullmatch(r"TART_\w+", name.strip()):
       values[name.strip()] = value.strip().strip("'\"")
+  values[USERNAME] = values.get(USERNAME) or values.pop(OLDER, "")
   missing = [name for name in (USERNAME, PASSWORD) if not values.get(name)]
   if missing:
     others = sorted(set(values) - {USERNAME, PASSWORD})

@@ -51,7 +51,11 @@ class AccountTest(unittest.TestCase):
   def test_a_missing_file_or_name_is_explained(self):
     self.assertIn("mkdir -p .env", self.refusal(text=None))
     self.assertIn("no TART_USER_PASSWORD", self.refusal(text="TART_USERNAME=guest\nTART_USER_PASSWORD=\n"))
-    self.assertIn("no TART_USERNAME, only TART_USER_NAME", self.refusal(text="TART_USER_NAME=hunter3\nTART_USER_PASSWORD=hunter2\n"))
+    self.assertIn("no TART_USERNAME, only TART_LOGIN", self.refusal(text="TART_LOGIN=hunter3\nTART_USER_PASSWORD=hunter2\n"))
+
+  def test_the_older_name_works_too(self):
+    self.assertEqual(self.username(text="TART_USER_NAME=guest\nTART_USER_PASSWORD=hunter2\n"), "guest")
+    self.assertEqual(self.username(text="TART_USER_NAME=old\nTART_USERNAME=guest\nTART_USER_PASSWORD=hunter2\n"), "guest")
 
   def test_a_file_that_git_would_take_is_refused(self):
     self.assertIn("does not ignore", self.refusal(ignored="build/\n"))
