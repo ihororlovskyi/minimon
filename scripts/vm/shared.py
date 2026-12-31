@@ -100,12 +100,18 @@ print(json.dumps(result))
 '''
 
 
-# Notes its own process and then becomes Tart, so there is no moment with a running VM that nobody noted.
+# Notes its own process and then becomes Tart. Until the note is there it holds the turn too, so when its job dies in this moment
+# the next one still waits. Afterwards it lets go: the next job has to be able to stop the VM.
 NOTE = '''set -e
 printf '{"pid": %s, "born": "%s"}' $$ "$(LC_ALL=C ps -o lstart= -p $$)" > "$1.new"
 mv "$1.new" "$1"
-shift
+eval "exec $2>&-"
+shift 2
 exec "$@"'''
+
+
+# The lock file of the turn, while this process has it.
+held = None
 
 
 class OverTime(BaseException):
@@ -175,6 +181,7 @@ def turn(minutes):
   mine = f"tickets/{time.time_ns()}-{os.getpid()}.json"
   write(mine, {"app": App.name, "folder": str(vmtest.ROOT), **process(os.getpid())})
   deadline, shown = time.monotonic() + minutes * 60, None
+  global held
   try:
     with open(FOLDER / "lock", "w") as lock:
       while True:
@@ -182,6 +189,7 @@ def turn(minutes):
         if first == mine:
           try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            held = lock
             break
           except BlockingIOError:
             pass
@@ -236,7 +244,10 @@ def clear():
   if making in known:
     if known[making]["State"] != "stopped":
       raise Refused(f"{making} is {known[making]['State']}. Nothing was deleted")
-    tart("delete", making, timeout=120)
+    result = tart("delete", making, timeout=120)
+    if result.returncode:
+      # Its name stays noted, and nothing new is made before it is gone.
+      raise Refused(f"tart delete {making}: {result.stderr.decode()}")
 
 
 def delete(name):
@@ -309,7 +320,7 @@ class SharedVM(VM):
     # Written before the start: whoever finds the file knows that the VM may not be as it was.
     forget("vm.json")
     write("state.json", {"app": App.name, "job": process(os.getpid())})
-    self.starter = ("/bin/sh", "-c", NOTE, "sh", str(FOLDER / "vm.json"))
+    self.starter, self.handed = ("/bin/sh", "-c", NOTE, "sh", str(FOLDER / "vm.json"), str(held.fileno())), (held.fileno(),)
     super().launch(options)
 
   def close(self):
@@ -508,6 +519,7 @@ def smoke(args, output, work):
 
 def remove(args, *_):
   with turn(args.wait):
+    clear()
     known = machines()
     # Both are looked at before one is deleted.
     for name in (NAME, CLEAN):

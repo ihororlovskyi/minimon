@@ -3,6 +3,7 @@ import contextlib
 import json
 import io
 from pathlib import Path
+import plistlib
 import signal
 import subprocess
 import sys
@@ -411,6 +412,23 @@ class RunTest(unittest.TestCase):
     self.assertIn("missing", {row["result"] for row in data["functions"] if row["checks"] == ["update"]})
     with tempfile.TemporaryDirectory() as folder, contextlib.redirect_stdout(io.StringIO()):
       self.assertEqual(vmtest.finish(tartvm.Report(folder, {}), folder), 3)
+
+  def test_a_candidate_is_one_app_and_nothing_else(self):
+    app = vmtest.App.name + ".app"
+    with tempfile.TemporaryDirectory() as folder:
+      for number, names in enumerate(([app], [app, "Another.app"])):
+        work, source = Path(folder, f"work{number}"), Path(folder, f"source{number}")
+        work.mkdir()
+        for name in names:
+          (source / name / "Contents").mkdir(parents=True)
+          (source / name / "Contents/Info.plist").write_bytes(plistlib.dumps({"CFBundleIdentifier": vmtest.App.bundle}))
+        archive = Path(folder, f"{number}.zip")
+        subprocess.run(["ditto", "-c", "-k", str(source), str(archive)], check=True)
+        if len(names) == 1:
+          self.assertEqual(vmtest.unpack(archive, work)[1]["CFBundleIdentifier"], vmtest.App.bundle)
+        else:
+          with self.assertRaisesRegex(tartvm.Refused, "Another.app"):
+            vmtest.unpack(archive, work)
 
   def test_both_reports_have_one_form(self):
     app = mock.Mock(functions={"reads": ("a",)}, apart=())

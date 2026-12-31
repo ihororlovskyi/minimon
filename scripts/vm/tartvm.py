@@ -177,14 +177,14 @@ class VM:
     if self.run("id -un").text != username():
       raise Refused(f"the guest is logged in as another user than TART_USERNAME of .env/.env, or {self.template} is made from another image")
 
-  # What a subclass puts before the command of Tart.
-  starter = ()
+  # What a subclass puts before the command of Tart, and the open files it hands on.
+  starter, handed = (), ()
 
   def launch(self, options):
     log = open(self.output / "tart.log", "ab")
     # A session of its own: Control-C reaches this script, which then stops the VM in order.
     self.process = subprocess.Popen([*self.starter, tart_path(), "run", *options, self.name], stdin=subprocess.DEVNULL,
-                                    stdout=log, stderr=log, start_new_session=True)
+                                    stdout=log, stderr=log, start_new_session=True, pass_fds=self.handed)
 
   def stopped(self):
     return self.process.poll() is not None

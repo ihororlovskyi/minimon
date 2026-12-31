@@ -288,14 +288,44 @@ class RecoverTest(Machines):
       shared.delete(shared.CLEAN)
     self.assertIn(shared.CLEAN, self.known)
 
+  def test_the_turn_is_kept_until_the_note_is_there(self):
+    """The job dies right after it started the process of the VM: nobody else gets the turn before the note, and everybody after it."""
+    late = shared.NOTE.replace("printf", "sleep 1.5; printf", 1)
+    with shared.turn(0):
+      number = shared.held.fileno()
+      child = subprocess.Popen(["/bin/sh", "-c", late, "sh", str(shared.FOLDER / "vm.json"), str(number), "/bin/sleep", "60"],
+                               pass_fds=[number])
+      self.addCleanup(lambda: (child.kill(), child.wait()))
+    # Leaving the turn closes the file here, as the death of the job does.
+    self.assertIsNone(shared.read("vm.json"))
+    with self.assertRaises(shared.Busy):
+      with shared.turn(0):
+        self.fail("the turn was free before the note")
+    with shared.turn(1):
+      self.assertTrue(shared.alive(shared.read("vm.json")))
+
+  def test_a_clone_that_cannot_be_deleted_stays_noted(self):
+    self.both()
+    self.make("apps-shared-clean-1234")
+    shared.write("owner.json", {**shared.read("owner.json"), "making": "apps-shared-clean-1234"})
+    failing = lambda *_, **__: mock.Mock(returncode=1, stderr=b"no")
+    for command in (shared.recover, lambda: shared.remove(mock.Mock(wait=0))):
+      with mock.patch.object(shared, "tart", failing), self.assertRaises(shared.Refused):
+        command()
+      self.assertEqual(shared.read("owner.json")["making"], "apps-shared-clean-1234")
+    shared.remove(mock.Mock(wait=0))
+    self.assertEqual(self.known, {})
+
   def test_tart_is_noted_before_it_runs(self):
     """The command that stands for Tart sees its own number in the file already."""
     note = self.folder / "vm.json"
-    child = subprocess.run(["/bin/sh", "-c", shared.NOTE, "sh", str(note), "/bin/sh", "-c", 'echo $$; cat "$1"', "sh", str(note)],
-                           capture_output=True, text=True, check=True)
+    spare = os.open(os.devnull, os.O_RDONLY)
+    self.addCleanup(os.close, spare)
+    child = subprocess.run(["/bin/sh", "-c", shared.NOTE, "sh", str(note), str(spare), "/bin/sh", "-c", 'echo $$; cat "$1"', "sh", str(note)],
+                           capture_output=True, text=True, check=True, pass_fds=[spare])
     number, line = child.stdout.split("\n", 1)
     self.assertEqual(json.loads(line)["pid"], int(number))
-    started = subprocess.Popen(["/bin/sh", "-c", shared.NOTE, "sh", str(note), "/bin/sleep", "60"])
+    started = subprocess.Popen(["/bin/sh", "-c", shared.NOTE, "sh", str(note), str(spare), "/bin/sleep", "60"], pass_fds=[spare])
     self.addCleanup(lambda: (started.kill(), started.wait()))
     deadline = time.monotonic() + 10
     while json.loads(note.read_text())["pid"] != started.pid and time.monotonic() < deadline:

@@ -70,6 +70,9 @@ def unpack(candidate, work):
   plist = work / "unpacked" / (App.name + ".app") / "Contents/Info.plist"
   if not plist.exists():
     raise Refused(f"{candidate} holds no {App.name}.app")
+  # All of it goes into /Applications.
+  if more := sorted(path.name for path in (work / "unpacked").iterdir() if path.name != App.name + ".app"):
+    raise Refused(f"{candidate} holds more than {App.name}.app: {', '.join(more)}")
   info = plistlib.loads(plist.read_bytes())
   if info["CFBundleIdentifier"] != App.bundle:
     raise Refused(f"{candidate} is {info['CFBundleIdentifier']}, not {App.bundle}")
