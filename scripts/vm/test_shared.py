@@ -34,6 +34,9 @@ with shared.turn(1):
 """
 MEMBERS = {"One": {"bundle": "one", "process": "one", "path": "/Applications/One.app", "own": []},
            "Two": {"bundle": "two", "process": "two", "path": "/Applications/Two.app", "own": []}}
+# What the program of the guest calls. Each can be told to fail.
+TOOLS = {"codesign": 'echo "CDHash=abc" >&2', "defaults": 'echo "<plist version=\\"1.0\\"><dict/></plist>"', "sudo": "echo row",
+         "pgrep": "echo 7"}
 
 
 class QueueTest(unittest.TestCase):
@@ -218,6 +221,41 @@ class RecoverTest(Machines):
     shared.recover()
     self.assertEqual(self.commands, [("delete", shared.NAME)])
 
+  def test_a_join_that_died_while_it_saved_is_finished(self):
+    """After every step of the saving the next job ends with both VMs and the new app in the list."""
+    for step in range(4):
+      with self.subTest(step=step):
+        for name in list(self.known):
+          self.tart("delete", name)
+        self.both()
+        shared.write("members.json", {"Two": MEMBERS["Two"]})
+        count = 0
+
+        def dies(*arguments):
+          nonlocal count
+          count += 1
+          if count > step:
+            raise KeyboardInterrupt
+          return real(*arguments)
+
+        real = shared.write
+        with mock.patch.object(shared, "write", dies), self.assertRaises(KeyboardInterrupt):
+          # The first write of all says what is being saved.
+          real("state.json", {"app": "One", "job": DEAD, "vm": None, "saving": MEMBERS})
+          shared.save(MEMBERS)
+        shared.recover()
+        self.assertEqual(shared.read("members.json"), MEMBERS)
+        self.assertIsNone(shared.read("state.json"))
+        self.assertTrue(shared.own(shared.NAME, self.known) and shared.own(shared.CLEAN, self.known))
+
+  def test_a_clone_that_nobody_noted_is_known_only_while_it_is_new(self):
+    self.make(shared.CLEAN)
+    shared.write("owner.json", {"making": {"name": shared.CLEAN, "since": int(time.time()) - 1}})
+    self.assertTrue(shared.own(shared.CLEAN, self.known))
+    shared.write("owner.json", {"making": {"name": shared.CLEAN, "since": int(time.time()) - 5000}})
+    with self.assertRaises(shared.Refused):
+      shared.own(shared.CLEAN, self.known)
+
   def test_without_the_copy_nothing_is_deleted(self):
     self.both()
     self.tart("delete", shared.CLEAN)
@@ -289,7 +327,72 @@ class SmokeTest(Machines):
     self.vm.start.assert_not_called()
 
 
+class JoinTest(Machines):
+  def join(self, window=False, wanted=(), shown=False):
+    self.both()
+    shared.write("members.json", {"Two": MEMBERS["Two"]})
+    self.commands.clear()
+    vm, app = mock.Mock(), mock.Mock()
+    vm.start.side_effect = lambda: shared.write("state.json", {"app": "One", "job": DEAD, "vm": DEAD})
+    vm.run.return_value.returncode = 0
+    vm.wait_for.side_effect = lambda _, body, *__: next(filter(None, (body() for _ in range(3))))
+    app.equip.return_value = app.confirm.return_value = "fine"
+    kind = mock.Mock(own_settings=(), PERMISSIONS=())
+    kind.name = "One"
+    begin = lambda args, output, window=False: (vm, app, tartvm.Report(output, {}))
+    (self.folder / "output").mkdir()
+    with mock.patch.multiple(shared, App=kind, begin=begin, look=mock.Mock(return_value={"Two": {"code": ["1"], "process": ["7"]}}),
+                             about=lambda: MEMBERS["One"]), mock.patch.object(shared.time, "sleep"), \
+         mock.patch.multiple(shared.vmtest, first_install=lambda report, *_, **__: report.check("authorize", "", lambda: ""),
+                             restart=mock.Mock(return_value="fine"), start_at_login=mock.Mock(side_effect=wanted or None)):
+      code = shared.join(mock.Mock(wait=0, window=window), self.folder / "output", self.folder)
+    self.assertEqual(any("LoginItems" in str(call) for call in vm.run.call_args_list), shown)
+    return code
+
+  def test_a_good_join_is_saved(self):
+    self.assertEqual(self.join(), 0)
+    self.assertEqual(set(shared.read("members.json")), {"One", "Two"})
+    self.assertEqual(self.commands, [("delete", shared.CLEAN), ("clone", shared.NAME, shared.CLEAN)])
+
+  def test_without_a_window_an_approval_is_no_pass_and_nothing_is_saved(self):
+    self.assertEqual(self.join(wanted=[tartvm.Skipped("person")]), 3)
+    self.assertIn("join --window", self.printed.getvalue())
+    self.assertEqual(set(shared.read("members.json")), {"Two"})
+    self.assertEqual(self.commands, [("delete", shared.NAME), ("clone", shared.CLEAN, shared.NAME)])
+
+  def test_in_a_window_it_waits_for_the_approval(self):
+    self.assertEqual(self.join(window=True, wanted=[tartvm.Skipped("person"), tartvm.Skipped("person"), None], shown=True), 0)
+
+  def test_a_join_that_hangs_ends(self):
+    with mock.patch.multiple(shared, LIMIT=1, approve_login=lambda *_: signal.pause()):
+      self.assertEqual(self.join(), 1)
+    self.assertEqual(set(shared.read("members.json")), {"Two"})
+
+
 class LookTest(unittest.TestCase):
+  def guest(self, tools, allowed=True):
+    """Runs the program of the guest with made-up tools of macOS."""
+    with tempfile.TemporaryDirectory() as folder:
+      for name, body in tools.items():
+        (Path(folder) / name).write_text(f"#!/bin/sh\n{body}\n")
+        (Path(folder) / name).chmod(0o755)
+      apps = {"One": {**MEMBERS["One"], "allowed": allowed}}
+      return subprocess.run([sys.executable, "-c", shared.LOOK, json.dumps(apps)], capture_output=True, text=True,
+                            env={"PATH": f"{folder}:/usr/bin:/bin", "HOME": folder})
+
+  def test_the_guest_gives_hashes(self):
+    result = json.loads(self.guest(TOOLS).stdout)["One"]
+    self.assertEqual((result["code"], result["process"], len(result["permissions"])), (["abc"], ["7"], 64))
+
+  def test_a_tool_that_does_not_work_is_no_answer(self):
+    for name in ("codesign", "defaults", "sudo"):
+      with self.subTest(tool=name):
+        self.assertNotEqual(self.guest({**TOOLS, name: "exit 1"}).returncode, 0)
+    self.assertNotEqual(self.guest({**TOOLS, "codesign": "true"}).returncode, 0)
+    self.assertNotEqual(self.guest({**TOOLS, "sudo": "true"}).returncode, 0)
+    self.assertEqual(self.guest({**TOOLS, "sudo": "true"}, allowed=False).returncode, 0)
+    self.assertEqual(self.guest({**TOOLS, "pgrep": "exit 1"}).returncode, 0)
+
   def test_a_restart_changes_only_the_process(self):
     before = {"Two": {"code": ["1"], "process": ["7"]}}
     for after, restarted, good in (({"code": ["1"], "process": ["7"]}, False, True), ({"code": ["1"], "process": ["8"]}, False, False),

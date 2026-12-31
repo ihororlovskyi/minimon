@@ -33,7 +33,7 @@ import time
 sys.dont_write_bytecode = True
 from app import App  # noqa: E402
 from functional import CODES, save_verdict  # noqa: E402
-from tartvm import Busy, Failed, Refused, Report, VM, check_host, disk_image, machines, tart, wait_for_slot  # noqa: E402
+from tartvm import Busy, Failed, Refused, Report, Skipped, VM, check_host, disk_image, machines, tart, wait_for_slot  # noqa: E402
 import vmtest  # noqa: E402
 
 NAME, CLEAN = "apps-shared", "apps-shared-clean"
@@ -41,13 +41,19 @@ NAME, CLEAN = "apps-shared", "apps-shared-clean"
 FOLDER = Path.home() / "Library/Application Support/Tart VM Queue" / NAME
 CONTRACT = 1
 LIMIT = 15 * 60
+# How long `join` waits for each answer of a person.
+PERSON = 60 * 60
 # What an app is to macOS. Runs in the guest, only reads, and gives hashes in place of values.
 LOOK = '''import hashlib, json, os, plistlib, re, subprocess, sys
 home, result = os.path.expanduser("~/Library"), {}
 
 
-def run(*command):
-  return subprocess.run(command, capture_output=True, timeout=30).stdout
+def run(*command, codes=(0,)):
+  """Two empty answers look the same, so a command that did not work may give none."""
+  done = subprocess.run(command, capture_output=True, timeout=30)
+  if done.returncode not in codes:
+    sys.exit(f"{command[0]} ended with {done.returncode}: {done.stderr.decode()[-300:]}")
+  return done.stdout + (done.stderr if command[0] == "codesign" else b"")
 
 
 def digest(data):
@@ -55,7 +61,9 @@ def digest(data):
 
 
 for name, app in json.loads(sys.argv[1]).items():
-  signature = subprocess.run(["codesign", "-dvvv", app["path"]], capture_output=True).stderr.decode()
+  code = re.findall("^CDHash=(.*)$", run("codesign", "-dvvv", app["path"]).decode(), re.M)
+  if not code:
+    sys.exit(f"{name} has no code hash")
   settings = plistlib.loads(run("defaults", "export", app["bundle"], "-"))
   files = {}
   for folder in (app["bundle"], name):
@@ -66,14 +74,16 @@ for name, app in json.loads(sys.argv[1]).items():
   question = "select service, auth_value, hex(csreq) from access where client = '" + app["bundle"] + "' order by 1"
   allowed = [run("sudo", "-n", "sqlite3", "-readonly", top + "/Application Support/com.apple.TCC/TCC.db", question).decode()
              for top in ("/Library", home)]
+  if app["allowed"] and not any(allowed):
+    sys.exit(f"no permission of {name} is in the lists of macOS")
   result[name] = {
-    "code": re.findall("^CDHash=(.*)$", signature, re.M),
+    "code": code,
     # AppKit writes its own keys, such as places of windows and icons.
     "settings": digest(json.dumps({key: repr(value) for key, value in settings.items()
                                    if not key.startswith("NS") and key not in app["own"]}, sort_keys=True).encode()),
     "files": digest(json.dumps(files, sort_keys=True).encode()),
     "permissions": digest("".join(allowed).encode()),
-    "process": run("pgrep", "-x", app["process"]).decode().split(),
+    "process": run("pgrep", "-x", app["process"], codes=(0, 1)).decode().split(),
   }
 print(json.dumps(result))
 '''
@@ -171,24 +181,33 @@ def turn(minutes):
 
 
 def mark(name):
-  """What tells a VM from another one with the same name."""
+  """What tells a VM from another one with the same name. The disk of a clone keeps the time of its template, its folder does not."""
   image = disk_image(name)
-  info = image.stat()
-  return [json.loads((image.parent / "config.json").read_text())["macAddress"], info.st_ino, int(info.st_birthtime)]
+  address = json.loads((image.parent / "config.json").read_text())["macAddress"]
+  return [address, image.stat().st_ino, int(image.parent.stat().st_birthtime)]
 
 
 def own(name, known):
   """Whether the VM is there. Stops at one that this queue did not make: it belongs to somebody else."""
   if name not in known:
     return False
-  if (read("owner.json") or {}).get(name) != mark(name):
+  owner = read("owner.json") or {}
+  making = owner.get("making")
+  if making and making["name"] == name and 0 <= mark(name)[2] - making["since"] <= 600:
+    # Its job died after the clone and before the note.
+    write("owner.json", {name: mark(name), **{key: value for key, value in owner.items() if key not in (name, "making")}})
+  elif owner.get(name) != mark(name):
     raise Refused(f"the VM {name} was not made by this queue. Nothing was touched. Find its owner, or delete it yourself")
   return True
 
 
 def copy(source, name):
+  if name in machines():
+    raise Refused(f"A VM {name} already exists.")
+  owner = {key: value for key, value in (read("owner.json") or {}).items() if key != "making"}
+  write("owner.json", {**owner, "making": {"name": name, "since": int(time.time())}})
   VM(source, name, FOLDER).clone()
-  write("owner.json", {**(read("owner.json") or {}), name: mark(name)})
+  write("owner.json", {**owner, name: mark(name)})
 
 
 def delete(name):
@@ -210,6 +229,15 @@ def remake():
   print(f"{NAME} is made again from {CLEAN}", flush=True)
 
 
+def save(members):
+  """After a good `join`: `apps-shared` is right, and its copy follows. A job that dies here is finished by the next one."""
+  write("state.json", {"app": App.name, "job": process(os.getpid()), "vm": None, "saving": members})
+  delete(CLEAN)
+  copy(NAME, CLEAN)
+  write("members.json", members)
+  forget("state.json")
+
+
 def recover():
   """The holder of the turn cleans up after a job that died or did damage: state.json is what such a job leaves."""
   state, known = read("state.json"), machines()
@@ -226,7 +254,9 @@ def recover():
       if time.monotonic() > deadline:
         raise Refused(f"{NAME} does not stop")
       time.sleep(1)
-  if state:
+  if state and "saving" in state:
+    save(state["saving"])
+  elif state:
     if read("members.json"):
       remake()
     else:
@@ -270,6 +300,50 @@ def look(vm, apps):
   return json.loads(vm.run(f"python3 {file} {shlex.quote(json.dumps(apps))}", timeout=120).stdout) if apps else {}
 
 
+@contextmanager
+def limited(report, seconds):
+  """A job that hangs would hold the turn for ever."""
+  def over(*_):
+    raise OverTime
+
+  def late():
+    raise Failed(f"stopped after {seconds // 60} minutes")
+
+  signal.signal(signal.SIGALRM, over)
+  signal.alarm(seconds)
+  try:
+    yield
+  except OverTime:
+    report.check("time", "the job ends in time", late)
+  finally:
+    signal.alarm(0)
+
+
+def approve_login(vm, app, window):
+  """When macOS wants a person to approve Launch at Login, the page for it is open until they do."""
+  try:
+    vmtest.start_at_login(vm, app)
+    return "macOS asks nothing"
+  except Skipped:
+    if not window:
+      raise Skipped("macOS wants a person to approve Launch at Login. Again with a window: scripts/vm-test.sh shared join --window")
+  vm.run("open 'x-apple.systempreferences:com.apple.LoginItems-Settings.extension'")
+  print(f"The window of the VM {vm.name} shows Login Items. Switch {app.name} on there. Waiting {PERSON // 60} minutes.", flush=True)
+
+  def approved():
+    app.quit()
+    try:
+      return vmtest.start_at_login(vm, app) or True
+    except Skipped:
+      time.sleep(15)
+
+  try:
+    vm.wait_for("the approval", approved, PERSON)
+  except Failed:
+    raise Skipped("nobody approved Launch at Login")
+  return "approved by a person"
+
+
 def all_run(vm, apps):
   for name, app in apps.items():
     vm.wait_for(f"{name} starts at login", lambda: vm.run(f"pgrep -x '{app['process']}'", check=False).returncode == 0, 60)
@@ -296,7 +370,8 @@ def unchanged(vm, apps, before, restarted=False):
 
 
 def about():
-  return {"bundle": App.bundle, "process": App.process, "path": f"/Applications/{App.name}.app", "own": list(App.own_settings)}
+  return {"bundle": App.bundle, "process": App.process, "path": f"/Applications/{App.name}.app", "own": list(App.own_settings),
+          "allowed": bool(App.PERMISSIONS)}
 
 
 def begin(args, output, window=False):
@@ -332,33 +407,34 @@ def join(args, output, work):
       copy(App.template, NAME)
     elif not own(NAME, known):
       remake()
-    vm, app, report = begin(args, output, window=bool(App.PERMISSIONS))
+    window = args.window or bool(App.PERMISSIONS)
+    vm, app, report = begin(args, output, window)
     before = {}
+    # A person has an hour for each question, the job itself as long as any other.
+    questions = len(App.PERMISSIONS) + window
     try:
-      vm.start()
-      report.vm = vm
-      needs = []
-      if members:
-        report.check("others-before", "the other apps, before", lambda: all_run(vm, members) and before.update(look(vm, members)))
-        needs = ["others-before"]
-      report.check("equipment", "what the app needs in the VM", app.equip, needs)
-      vmtest.first_install(report, vm, app, authorize=app.ask_person if App.PERMISSIONS else None)
-      report.check("restart", "restart of macOS and login", lambda: vmtest.restart(vm, app), ["equipment", "authorize"])
-      report.check("authorize-restart", vmtest.WORKS + " after the restart", app.confirm, ["restart"])
-      if members:
-        report.check("others", "the other apps stay as they were",
-                     lambda: all_run(vm, members) and unchanged(vm, members, before, True), ["others-before", "restart"])
-      app.quit()
+      with limited(report, LIMIT + questions * PERSON):
+        vm.start()
+        report.vm = vm
+        needs = []
+        if members:
+          report.check("others-before", "the other apps, before", lambda: all_run(vm, members) and before.update(look(vm, members)))
+          needs = ["others-before"]
+        report.check("equipment", "what the app needs in the VM", app.equip, needs)
+        vmtest.first_install(report, vm, app, authorize=app.ask_person if App.PERMISSIONS else None)
+        report.check("login", "Launch at Login", lambda: approve_login(vm, app, window), ["equipment", "authorize"])
+        report.check("restart", "restart of macOS and login", lambda: vmtest.restart(vm, app), ["login"])
+        report.check("authorize-restart", vmtest.WORKS + " after the restart", app.confirm, ["restart"])
+        if members:
+          report.check("others", "the other apps stay as they were",
+                       lambda: all_run(vm, members) and unchanged(vm, members, before, True), ["others-before", "restart"])
+        app.quit()
     finally:
       report.vm = None
       vm.close()
     joined = report.counts()["passed"] == len(report.items)
     if joined:
-      # From here on the VM is good, whatever happens to the copy.
-      write("members.json", {**members, App.name: about()})
-      forget("state.json")
-      delete(CLEAN)
-      copy(NAME, CLEAN)
+      save({**members, App.name: about()})
     else:
       recover()
   return vmtest.finish(report, output)
@@ -377,39 +453,27 @@ def smoke(args, output, work):
     if archive:
       report.facts["candidate version"], report.facts["candidate commit"] = vmtest.identity(info)
     others, before = {name: app for name, app in members.items() if name != App.name}, {}
-
-    def over(*_):
-      raise OverTime
-
-    signal.signal(signal.SIGALRM, over)
-    signal.alarm(LIMIT)
     try:
-      vm.start()
-      report.vm = vm
-      report.check("login", "every app starts at login", lambda: all_run(vm, members))
-      report.check("others-before", "the other apps, before", lambda: before.update(look(vm, others)), ["login"])
-      if archive:
-        report.check("update", "the candidate replaces it", lambda: vmtest.install_candidate(vm, app, archive), ["others-before"])
-      else:
-        report.check("update", "version and commit of the app", lambda: vmtest.note_version(report, vm, app), ["others-before"])
-      report.check("authorize", vmtest.WORKS, app.new_build if archive else app.confirm, ["update"])
-      report.check("icons", "every icon is in the menu bar", lambda: all_shown(vm, members), ["login"])
-      report.check("smoke", "the app does its work beside the others", app.smoke, ["authorize"])
-      report.check("others", "the other apps stay as they were", lambda: unchanged(vm, others, before), ["others-before"])
-    except OverTime:
-      report.check("time", "the job ends in time", late)
+      with limited(report, LIMIT):
+        vm.start()
+        report.vm = vm
+        report.check("login", "every app starts at login", lambda: all_run(vm, members))
+        report.check("others-before", "the other apps, before", lambda: before.update(look(vm, others)), ["login"])
+        if archive:
+          report.check("update", "the candidate replaces it", lambda: vmtest.install_candidate(vm, app, archive), ["others-before"])
+        else:
+          report.check("update", "version and commit of the app", lambda: vmtest.note_version(report, vm, app), ["others-before"])
+        report.check("authorize", vmtest.WORKS, app.new_build if archive else app.confirm, ["update"])
+        report.check("icons", "every icon is in the menu bar", lambda: all_shown(vm, members), ["login"])
+        report.check("smoke", "the app does its work beside the others", app.smoke, ["authorize"])
+        report.check("others", "the other apps stay as they were", lambda: unchanged(vm, others, before), ["others-before"])
     finally:
-      signal.alarm(0)
       report.vm = None
       vm.close()
     # Otherwise state.json stays, and the next job makes the VM again.
     if not archive and report.counts()["passed"] == len(report.items):
       forget("state.json")
   return end(report, output)
-
-
-def late():
-  raise Failed(f"stopped after {LIMIT // 60} minutes")
 
 
 def remove(args, *_):
@@ -450,6 +514,8 @@ def main():
     command.set_defaults(candidate=None)
     if name != "status":
       command.add_argument("--wait", type=float, default=0, metavar="MINUTES", help="wait for the turn and for a place")
+    if name == "join":
+      command.add_argument("--window", action="store_true", help="show the VM, when macOS wants a person for an app without permissions")
     if name == "smoke":
       command.add_argument("--candidate", metavar="PATH", help="an .app or its ZIP")
   args = parser.parse_args()
