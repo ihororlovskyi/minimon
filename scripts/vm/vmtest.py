@@ -194,10 +194,10 @@ def not_in_ready():
   raise Skipped("the ready VM holds the app already. Only the clean profile tests this")
 
 
-def update(report, vm, app, archive, needs, authorize=None):
+def update(report, vm, app, archive, needs):
   report.check("update", "a new build replaces it",
                lambda: install_candidate(vm, app, archive) if archive else rebuild(vm, app), [needs])
-  report.check("authorize-update", WORKS + " after the update", authorize or app.new_build, ["update"])
+  report.check("authorize-update", WORKS + " after the update", app.new_build, ["update"])
 
 
 # Commands
@@ -293,12 +293,14 @@ def open_for_person(args, output, work):
     report.vm = vm
     (from_ready if args.profile == "ready" else first_install)(report, vm, app)
     there = "installed" if args.profile == "ready" else "install"
-    report.check("login", "Launch at Login", lambda: login_for_person(vm, app), [there])
-    # The question of macOS stays open in the window, for the build the person came for.
+    # The questions of macOS stay open in the window, and they are about the build the person came for.
+    build = there
     if archive:
-      update(report, vm, app, archive, there, app.for_person)
-    elif App.PERMISSIONS:
-      report.check("question", "the question of macOS", app.for_person, [there])
+      report.check("update", "the candidate replaces it", lambda: install_candidate(vm, app, archive), [there])
+      build = "update"
+    report.check("login", "Launch at Login", lambda: login_for_person(vm, app), [build])
+    if archive or App.PERMISSIONS:
+      report.check("question", "the question of macOS", app.for_person, [build])
     keep = report.result(there) == "passed" and not report.counts()["failed"]
   finally:
     report.vm = None

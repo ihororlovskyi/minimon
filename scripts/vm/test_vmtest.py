@@ -301,9 +301,18 @@ class KeepTest(unittest.TestCase):
       report = tartvm.Report(folder, {})
       vm.elements.return_value = [{"label": text} for text in self.shown]
       with mock.patch.object(vmtest, "start", return_value=(vm, app, report, self.archive, "base")), \
-           mock.patch.object(vmtest, "machines", return_value={}), mock.patch.object(vmtest, "install_candidate"), \
+           mock.patch.object(vmtest, "machines", return_value={}), mock.patch.object(vmtest, "install_candidate") as candidate, \
            mock.patch.object(vmtest, "install_release"), mock.patch.object(vmtest, "open_past_gatekeeper"):
+        self.order = []
+        for name, step in (("install_candidate", candidate), ("start_at_login", app.start_at_login), ("for_person", app.for_person)):
+          reason = step.side_effect
+          step.side_effect = lambda *_, name=name, reason=reason: self.act(name, reason)
         return command(mock.Mock(profile=profile), folder, None)
+
+  def act(self, name, reason):
+    self.order.append(name)
+    if reason:
+      raise reason
 
   def test_open_stays_when_a_person_has_to_allow_the_app(self):
     vm, app = mock.Mock(), mock.Mock(hosts=())
@@ -318,6 +327,7 @@ class KeepTest(unittest.TestCase):
     self.assertEqual(self.clone(vmtest.open_for_person, app, vm), 3)
     self.assertIn("LoginItems", vm.run.call_args.args[0])
     app.for_person.assert_called_once()
+    self.assertEqual(self.order, ["install_candidate", "start_at_login", "for_person"])
     app.new_build.assert_not_called()
     vm.destroy.assert_not_called()
 
