@@ -25,6 +25,7 @@ import vmtest  # noqa: E402
 ROOT = Path(__file__).resolve().parent.parent
 ESCAPE = 53
 METRICS = ("CPU", "GPU", "RAM")
+READINGS = ("CPU: ", "GPU: ", "RAM: ", "Swap used: ", "Uptime: ")
 UNITS = {"bytes": 1, "byte": 1, "KB": 2 ** 10, "MB": 2 ** 20, "GB": 2 ** 30}
 # Counts how often the icon changes its text in 12 seconds, while the load goes up and down.
 CHANGES = '''cd {folder}
@@ -51,7 +52,8 @@ def rows(app):
   """What the open menu says to VoiceOver, one text per row."""
   app.vm.press(app.bundle, "AXMenuBarItem", "")
   app.vm.wait_element(app.bundle, "AXMenuItem", "Quit MiniMon", 10)
-  texts = [item.get(key, "") for item in app.vm.elements(app.bundle) for key in ("label", "title", "value")]
+  # A hidden row may stay in the tree of the menu, but it takes no place.
+  texts = [item.get(key, "") for item in app.vm.elements(app.bundle) if item["h"] > 0 for key in ("label", "title", "value")]
   app.vm.ui("key", ESCAPE)
   return texts
 
@@ -181,9 +183,33 @@ def look(app, visible, seconds=10):
     raise Failed(f"not {visible} in the menu bar: {app.vm.element(app.bundle, 'AXMenuBarItem', '')}")
 
 
+def capture(app, item, name):
+  """The pixels of an element."""
+  return app.vm.run(f"screencapture -x -t bmp -R{item['x']},{item['y']},{item['w']},{item['h']} {GUEST_DIR}/{name}.bmp && "
+                    f"cat {GUEST_DIR}/{name}.bmp").stdout
+
+
+def difference(one, two):
+  return 1.0 if len(one) != len(two) else sum(a != b for a, b in zip(one, two)) / len(one)
+
+
+def drawn_apart(chart, values):
+  """VoiceOver says the same for a value and a chart, so only the picture tells them apart: a chart has to differ from the
+  value by much more than two pictures of the value differ from each other."""
+  noise = difference(*values)
+  apart = min(difference(chart, value) for value in values)
+  if apart < max(0.02, 2 * noise):
+    raise Failed(f"the chart differs from the value in {apart:.1%} of the bytes, two values in {noise:.1%}")
+
+
 def modes(app):
+  def icon():
+    return capture(app, app.vm.element(app.bundle, "AXMenuBarItem", ""), "icon")
+
   for metric in METRICS:
     choose(app, f"Menu Bar: {metric}", "Value")
+  # So the readings do not change between two pictures.
+  choose(app, "Interval", "5 sec")
   look(app, METRICS)
   for metric in METRICS:
     others = [name for name in METRICS if name != metric]
@@ -193,7 +219,12 @@ def modes(app):
     choose(app, f"Menu Bar: {metric}", "Chart")
     look(app, METRICS)
     app.vm.screenshot(f"modes-{metric}-chart")
+    chart = icon()
     choose(app, f"Menu Bar: {metric}", "Value")
+    look(app, METRICS)
+    values = icon(), icon()
+    drawn_apart(chart, values)
+  choose(app, "Interval", "1 sec")
   for metric in METRICS:
     choose(app, f"Menu Bar: {metric}", "Off")
   look(app, ())
@@ -255,9 +286,7 @@ def tile(app):
 
 
 def picture(app):
-  item = app.vm.wait_for("the icon in the Dock", lambda: tile(app))
-  return app.vm.run(f"screencapture -x -t bmp -R{item['x']},{item['y']},{item['w']},{item['h']} {GUEST_DIR}/tile.bmp && "
-                    f"cat {GUEST_DIR}/tile.bmp").stdout
+  return capture(app, app.vm.wait_for("the icon in the Dock", lambda: tile(app)), "tile")
 
 
 def dock(app):
@@ -271,9 +300,8 @@ def dock(app):
     pictures[title] = picture(app)
     app.vm.screenshot(f"dock-{title}")
   for first, second in (("CPU", "RAM"), ("RAM", "GPU"), ("GPU", "All"), ("CPU", "All"), ("CPU", "GPU"), ("RAM", "All")):
-    one, two = pictures[first], pictures[second]
-    different = sum(a != b for a, b in zip(one, two)) / len(one)
-    if len(one) != len(two) or different < 0.02:
+    different = difference(pictures[first], pictures[second])
+    if different < 0.02:
       raise Failed(f"the pictures of {first} and {second} differ in {different:.1%} of the bytes")
   app.switch("Show in Dock", False)
   app.vm.wait_for("the icon leaves the Dock", lambda: not tile(app))
@@ -283,13 +311,14 @@ def dock(app):
 def enabled(app):
   app.menu("Enabled")
   app.vm.wait_for("the icon says off", lambda: app.status() == "MiniMon, off")
-  if any(text.startswith(("CPU: ", "RAM: ", "Uptime: ")) for text in rows(app)):
-    # A hidden row may stay in the tree of the menu, but it takes no place.
-    shown = [item for item in app.vm.elements(app.bundle) if item.get("label", "").startswith("CPU: ") and item["h"] > 0]
-    if shown:
-      raise Failed(f"the menu still shows {shown}")
+  shown = [text for text in rows(app) if text.startswith(READINGS)]
+  if shown:
+    raise Failed(f"the menu still shows {shown}")
   app.menu("Enabled")
   app.vm.wait_for("a new reading", lambda: percent(app, "CPU") is not None)
+  missing = [start for start in READINGS if not any(text.startswith(start) for text in rows(app))]
+  if missing:
+    raise Failed(f"switched on again, the menu has no {missing}")
   return "off: no readings; on: they come back"
 
 

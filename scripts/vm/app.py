@@ -28,7 +28,7 @@ class App:
     "choices after a restart": ("restart",),
   }
   # What no VM can show. A person checks it on a Mac, and no result here speaks about it.
-  apart = ("the look of the charts on a real display", "readings during a long sleep of a Mac")
+  apart = ("the load of the graphics card of a Mac", "the look of the charts on a real display", "readings during a long sleep of a Mac")
 
   def __init__(self, vm):
     self.vm = vm

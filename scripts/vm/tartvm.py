@@ -3,6 +3,8 @@
 The template is only ever cloned. A test runs in a clone with a name of its own, and only that clone is
 deleted. Nothing of the host is shared with the guest: no folders, no clipboard, no sound.
 """
+from contextlib import contextmanager
+import fcntl
 import json
 import os
 from pathlib import Path
@@ -16,6 +18,8 @@ from account import Refused, username
 
 HERE = Path(__file__).resolve().parent
 GUEST_DIR = "/Users/Shared/vm-test"
+# The same file for every app whose tests are made like these.
+LOCK = Path.home() / "Library/Caches/vmtest/clone.lock"
 GIB = 1024 ** 3
 MIN_FREE_DISK = 10 * GIB
 STOP_FREE_DISK = 5 * GIB
@@ -122,6 +126,15 @@ def check_mac(template):
           "vm_memory_gib": config["Memory"] / 1024, "vm_cpu": config["CPU"], "template": template}
 
 
+@contextmanager
+def one_at_a_time():
+  """Two tests of one user never look for a free name and make a clone at the same moment."""
+  LOCK.parent.mkdir(parents=True, exist_ok=True)
+  with open(LOCK, "w") as lock:
+    fcntl.flock(lock, fcntl.LOCK_EX)
+    yield
+
+
 class VM:
   def __init__(self, template, name, output, window=False):
     self.template, self.name, self.output, self.window = template, name, Path(output), window
@@ -131,11 +144,12 @@ class VM:
   # Life of the clone
 
   def start(self):
-    if self.name in machines():
-      raise Refused(f"A VM {self.name} already exists.")
-    # Set before: a clone that was interrupted has to go too.
-    self.created = True
-    result = tart("clone", self.template, self.name, timeout=600)
+    with one_at_a_time():
+      if self.name in machines():
+        raise Refused(f"A VM {self.name} already exists.")
+      # Set before: a clone that was interrupted has to go too. The lock says that nobody else makes this name now.
+      self.created = True
+      result = tart("clone", self.template, self.name, timeout=600)
     if result.returncode:
       raise Refused("tart clone: " + result.stderr.decode())
     options = ["--no-clipboard", "--no-audio"] + ([] if self.window else ["--no-graphics"])
@@ -292,7 +306,8 @@ class VM:
       value, trouble = None, ""
       try:
         value = probe()
-      except Failed as reason:
+      except (Failed, AttributeError, TypeError) as reason:
+        # An element that is not there yet has no value either.
         trouble = f" (last error: {reason})"
       if value:
         return value
@@ -338,7 +353,9 @@ class Report:
         self.vm.screenshot(name)
     except Skipped as reason:
       item.update(result="skipped", detail=str(reason), untested=not isinstance(reason, NotApplicable))
-    except (Failed, subprocess.TimeoutExpired, OSError, ValueError, KeyError) as error:
+    except Refused:
+      raise
+    except Exception as error:  # Whatever went wrong in a check is a failure of this check, and the report goes on.
       item.update(result="failed", detail=f"{type(error).__name__}: {error}")
       if self.vm:
         try:

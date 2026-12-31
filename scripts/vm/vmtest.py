@@ -30,7 +30,7 @@ import tempfile
 import time
 
 sys.dont_write_bytecode = True
-from account import PASSWORD, USERNAME, username  # noqa: E402
+from account import OLDER, PASSWORD, USERNAME, username  # noqa: E402
 from app import App  # noqa: E402
 from functional import CODES, functional, save_verdict  # noqa: E402
 from tartvm import (Busy, Failed, GIB, MIN_FREE_DISK, Refused, Report, Skipped, VM, check_host, check_mac, fingerprint,  # noqa: E402
@@ -127,9 +127,19 @@ def rebuild(vm, app):
   return "the released app, signed again"
 
 
+def start_at_login(vm, app):
+  """Launch at Login. When macOS wants a person to approve it, that is no fault of the app and nothing to get around."""
+  try:
+    app.start_at_login()
+  finally:
+    texts = [str(item.get(key, "")) for item in vm.elements(app.bundle) for key in ("title", "label", "value")]
+    if any(sign in text for text in texts for sign in ("Approval Required", "System Settings, General, Login Items")):
+      raise Skipped("macOS wants a person to approve the app in System Settings, General, Login Items")
+
+
 def restart(vm, app):
   """A real restart with a login of the test account. The app has to come back by itself."""
-  app.start_at_login()
+  start_at_login(vm, app)
   vm.reboot()
   if vm.run("stat -f %Su /dev/console").text != username():
     raise Failed("the test account is not logged in after the restart")
@@ -140,8 +150,8 @@ def restart(vm, app):
 def uninstall(vm, app):
   app.quit()
   vm.run(f"HOMEBREW_NO_AUTO_UPDATE=1 brew uninstall --zap --cask ihororlovskyi/tap/{app.cask}", timeout=180)
-  if vm.run(f"test -e '{app.path}'", check=False).returncode == 0:
-    raise Failed("the app is still there")
+  # The answer has to come from the guest: a lost connection is no proof.
+  vm.run(f"test ! -e '{app.path}'")
   return "removed"
 
 
@@ -217,8 +227,9 @@ def finish(report, output):
   print(", ".join(f"{count} {name}" for name, count in report.counts().items()) + f"\n{output}/report.md")
   if report.counts()["failed"] or False in (report.facts.get("template unchanged"), report.facts.get("test clone deleted")):
     return 1
-  if report.untested():
-    print("NOT TESTED: " + ", ".join(report.untested()))
+  skipped = [item["id"] for item in report.items if item["result"] == "skipped"]
+  if skipped:
+    print("NOT TESTED: " + ", ".join(skipped))
     return 3
   return 0
 
@@ -252,10 +263,11 @@ def open_for_person(args, output, work):
     vm.start()
     report.vm = vm
     (from_ready if args.profile == "ready" else first_install)(report, vm, app)
+    there = "installed" if args.profile == "ready" else "install"
     if archive:
       # Also after NOT TESTED: the person can allow the app by hand.
-      update(report, vm, app, archive, "install")
-    keep = report.result("install") == "passed" and not report.counts()["failed"]
+      update(report, vm, app, archive, there)
+    keep = report.result(there) == "passed" and not report.counts()["failed"]
   finally:
     report.vm = None
     if not keep:
@@ -334,7 +346,7 @@ def doctor(args):
 
   look("Tart", tart_path)
   look("compiler", compiler)
-  look("test account", lambda: username() and f"{USERNAME} and {PASSWORD} are set, Git ignores the file")
+  look("test account", lambda: username() and f"the name ({USERNAME} or {OLDER}) and {PASSWORD} are set, Git ignores the file")
   look("host", host)
   return 2 if problems else 0
 

@@ -45,7 +45,10 @@ def username():
     name, found, value = line.strip().removeprefix("export ").partition("=")
     if found and re.fullmatch(r"TART_\w+", name.strip()):
       values[name.strip()] = value.strip().strip("'\"")
-  values[USERNAME] = values.get(USERNAME) or values.pop(OLDER, "")
+  older = values.pop(OLDER, "")
+  if older and values.get(USERNAME) and older != values[USERNAME]:
+    raise Refused(f"{place / FILE} has {USERNAME} and the older {OLDER} with different values. Keep the right one, best as {USERNAME}")
+  values[USERNAME] = values.get(USERNAME) or older
   missing = [name for name in (USERNAME, PASSWORD) if not values.get(name)]
   if missing:
     others = sorted(set(values) - {USERNAME, PASSWORD})

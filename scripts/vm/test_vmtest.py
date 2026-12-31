@@ -7,6 +7,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from unittest import mock
@@ -55,7 +56,11 @@ class AccountTest(unittest.TestCase):
 
   def test_the_older_name_works_too(self):
     self.assertEqual(self.username(text="TART_USER_NAME=guest\nTART_USER_PASSWORD=hunter2\n"), "guest")
-    self.assertEqual(self.username(text="TART_USER_NAME=old\nTART_USERNAME=guest\nTART_USER_PASSWORD=hunter2\n"), "guest")
+    self.assertEqual(self.username(text="TART_USER_NAME=guest\nTART_USERNAME=guest\nTART_USER_PASSWORD=hunter2\n"), "guest")
+
+  def test_two_names_that_disagree_stop_everything(self):
+    for text in ("TART_USER_NAME=hunter3\nTART_USERNAME=hunter4\n", "TART_USERNAME=hunter4\nTART_USER_NAME=hunter3\n"):
+      self.assertIn("different values", self.refusal(text=text + "TART_USER_PASSWORD=hunter2\n"))
 
   def test_a_file_that_git_would_take_is_refused(self):
     self.assertIn("does not ignore", self.refusal(ignored="build/\n"))
@@ -122,11 +127,77 @@ class CloneTest(unittest.TestCase):
     self.assertIn(("delete", "vmtest-x"), self.destroy(vm, subprocess.TimeoutExpired("tart", 90)))
     vm.process.kill.assert_called_once()
 
+  def test_two_tests_with_one_name(self):
+    """The second one sees the clone of the first one and leaves it alone."""
+    known, calls = {}, []
+
+    def tart(command, *names, **_):
+      calls.append((command, names[-1]))
+      if command == "clone":
+        time.sleep(0.2)
+        known[names[-1]] = {}
+      return mock.Mock(returncode=0, stderr=b"")
+
+    vms = [tartvm.VM("base", "vmtest-x", "/tmp") for _ in range(2)]
+    refused = []
+
+    def start(vm):
+      try:
+        vm.start()
+      except tartvm.Refused:
+        refused.append(vm)
+
+    with tempfile.TemporaryDirectory() as folder, mock.patch.object(tartvm, "LOCK", Path(folder) / "a/clone.lock"), \
+         mock.patch.object(tartvm, "tart", side_effect=tart), mock.patch.object(tartvm, "machines", side_effect=lambda: dict(known)), \
+         mock.patch.object(tartvm.VM, "launch"), mock.patch.object(tartvm.VM, "wait_for_desktop"), \
+         mock.patch.object(tartvm, "username", return_value="guest"), \
+         mock.patch.object(tartvm.VM, "run", return_value=mock.Mock(text="guest")):
+      threads = [threading.Thread(target=start, args=(vm,)) for vm in vms]
+      for thread in threads:
+        thread.start()
+      for thread in threads:
+        thread.join()
+      self.assertEqual(len(refused), 1)
+      refused[0].destroy()
+    self.assertEqual(calls, [("clone", "vmtest-x")])
+
   def test_a_name_that_exists_is_not_touched(self):
     vm = tartvm.VM("base", "vmtest-x", "/tmp")
     with mock.patch.object(tartvm, "machines", return_value={"vmtest-x": {}}), self.assertRaises(tartvm.Refused):
       vm.start()
     self.assertEqual(self.destroy(vm), [])
+
+
+class CheckTest(unittest.TestCase):
+  def test_an_element_that_comes_later(self):
+    vm = tartvm.VM("base", "vmtest-x", "/tmp")
+    with mock.patch.object(vm, "element", side_effect=[None, {"value": "1"}]), mock.patch.object(tartvm.time, "sleep"):
+      self.assertTrue(vm.wait_for("a value", lambda: vm.element("app", "AXCheckBox", "x")["value"] == "1"))
+
+  def test_any_error_is_a_failure_of_its_check(self):
+    with tempfile.TemporaryDirectory() as folder, contextlib.redirect_stdout(io.StringIO()):
+      report = tartvm.Report(folder, {})
+      self.assertFalse(report.check("a", "b", lambda: {}["value"]))
+      self.assertEqual(report.result("a"), "failed")
+      with self.assertRaises(tartvm.Refused):
+        report.check("c", "d", mock.Mock(side_effect=tartvm.Refused("no")))
+
+  def test_an_approval_of_macos_is_a_blocker_and_no_failure(self):
+    for text, start in (("Launch at Login - Approval Required", tartvm.Failed("no such switch")), ("Launch at Login", None)):
+      vm, app = mock.Mock(), mock.Mock()
+      app.start_at_login.side_effect = start
+      vm.elements.return_value = [{"role": "AXCheckBox", "label": text}]
+      if start:
+        with self.assertRaises(tartvm.Skipped):
+          vmtest.start_at_login(vm, app)
+      else:
+        vmtest.start_at_login(vm, app)
+
+  def test_the_app_is_gone_only_when_the_guest_says_so(self):
+    vm, app = mock.Mock(), mock.Mock(cask="x", path="/Applications/X.app")
+    vm.run.side_effect = lambda command, **_: (_ for _ in ()).throw(tartvm.Failed("lost")) if "test" in command else mock.Mock()
+    with self.assertRaises(tartvm.Failed):
+      vmtest.uninstall(vm, app)
 
 
 class ElementsTest(unittest.TestCase):
@@ -141,18 +212,24 @@ class ElementsTest(unittest.TestCase):
 class KeepTest(unittest.TestCase):
   """Which VMs stay after `open` and `prepare`."""
 
-  def clone(self, command, app, vm):
+  def clone(self, command, app, vm, profile="clean"):
     with tempfile.TemporaryDirectory() as folder, contextlib.redirect_stdout(io.StringIO()):
       report = tartvm.Report(folder, {})
       with mock.patch.object(vmtest, "start", return_value=(vm, app, report, None, "base")), \
            mock.patch.object(vmtest, "machines", return_value={}), \
            mock.patch.object(vmtest, "install_release"), mock.patch.object(vmtest, "open_past_gatekeeper"):
-        return command(mock.Mock(profile="clean"), folder, None)
+        return command(mock.Mock(profile=profile), folder, None)
 
   def test_open_stays_when_a_person_has_to_allow_the_app(self):
     vm, app = mock.Mock(), mock.Mock(hosts=())
     app.authorize.side_effect = tartvm.Skipped("macOS asks for a password")
     self.assertEqual(self.clone(vmtest.open_for_person, app, vm), 3)
+    vm.destroy.assert_not_called()
+
+  def test_open_of_the_ready_vm_stays(self):
+    vm, app = mock.Mock(), mock.Mock(hosts=())
+    with mock.patch.object(vmtest, "installed", return_value="0.0.1"):
+      self.assertEqual(self.clone(vmtest.open_for_person, app, vm, "ready"), 0)
     vm.destroy.assert_not_called()
 
   def test_open_goes_after_a_failure(self):
