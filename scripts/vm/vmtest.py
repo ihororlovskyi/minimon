@@ -131,22 +131,28 @@ def rebuild(vm, app):
   return "the released app, signed again"
 
 
+def login_approved(vm, bundle):
+  """With the Settings of the app open. When macOS wants a person to approve Launch at Login, there is nothing to get around."""
+  texts = [str(item.get(key, "")) for item in vm.elements(bundle) for key in ("title", "label", "value")]
+  if any(sign in text for text in texts for sign in ("Approval Required", "System Settings, General, Login Items")):
+    raise Skipped("macOS wants a person to approve the app. In the window of `open`: switch on Launch at Login in the Settings of "
+                  "the app, then the app in System Settings, General, Login Items")
+
+
 def start_at_login(vm, app):
-  """Launch at Login. When macOS wants a person to approve it, that is no fault of the app and nothing to get around."""
   try:
     app.start_at_login()
   finally:
-    texts = [str(item.get(key, "")) for item in vm.elements(app.bundle) for key in ("title", "label", "value")]
-    if any(sign in text for text in texts for sign in ("Approval Required", "System Settings, General, Login Items")):
-      raise Skipped("macOS wants a person to approve the app. In the window of `open`: switch on Launch at Login in the Settings of "
-                    "the app, then the app in System Settings, General, Login Items")
+    login_approved(vm, app.bundle)
 
 
 def login_for_person(vm, app):
-  """In a window: when macOS wants an approval, the place for it is open."""
+  """In a window: when macOS wants an approval, the place for it is open, unless the question about a permission needs the window."""
   try:
     start_at_login(vm, app)
   except Skipped:
+    if app.PERMISSIONS:
+      raise
     vm.run("open 'x-apple.systempreferences:com.apple.LoginItems-Settings.extension'", check=False)
     raise
   app.switch("Launch at Login", False)

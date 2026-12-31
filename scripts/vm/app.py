@@ -30,6 +30,8 @@ class App:
   # What no VM can show. A person checks it on a Mac, and no result here speaks about it.
   apart = ("the load of the graphics card of a Mac", "the look of the charts on a real display", "readings during a long sleep of a Mac")
   PERMISSIONS = ()
+  # Settings that the app writes by itself: another app of the shared VM may not count that as a change.
+  own_settings = ()
 
   def __init__(self, vm):
     self.vm = vm
@@ -66,6 +68,17 @@ class App:
 
   # Nothing to give again: neither after an update nor after a restart.
   new_build = for_person = confirm = authorize
+
+  def equip(self):
+    """What the shared VM needs once, before the app can work there."""
+    return "nothing"
+
+  def smoke(self):
+    reading = self.authorize()
+    self.vm.press(self.bundle, "AXMenuBarItem", "")
+    self.vm.wait_element(self.bundle, "AXMenuItem", "Quit MiniMon", 10)
+    self.vm.ui("key", 53)
+    return reading + ", the menu opens"
 
   def settings(self):
     self.open()

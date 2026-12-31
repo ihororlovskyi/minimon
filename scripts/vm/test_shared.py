@@ -1,0 +1,311 @@
+"""Checks of the queue of the shared VM. They need no VM: python3 scripts/vm/test_shared.py"""
+import contextlib
+import io
+import json
+import os
+from pathlib import Path
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+from unittest import mock
+
+sys.dont_write_bytecode = True
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+import shared  # noqa: E402
+import tartvm  # noqa: E402
+
+# A job in a process of its own: takes the turn, writes a line, works, writes another line.
+JOB = """import sys, time
+from pathlib import Path
+sys.dont_write_bytecode = True
+sys.path.insert(0, sys.argv[1])
+import shared
+shared.FOLDER = Path(sys.argv[2])
+with shared.turn(1):
+  with open(sys.argv[3], "a") as log:
+    log.write(sys.argv[4] + " begins\\n")
+    log.flush()
+    time.sleep(float(sys.argv[5]))
+    log.write(sys.argv[4] + " ends\\n")
+"""
+MEMBERS = {"One": {"bundle": "one", "process": "one", "path": "/Applications/One.app", "own": []},
+           "Two": {"bundle": "two", "process": "two", "path": "/Applications/Two.app", "own": []}}
+
+
+class QueueTest(unittest.TestCase):
+  def setUp(self):
+    self.folder = Path(self.enterContext(tempfile.TemporaryDirectory()) if hasattr(self, "enterContext") else self.temporary())
+    patch = mock.patch.object(shared, "FOLDER", self.folder / "queue")
+    patch.start()
+    self.addCleanup(patch.stop)
+    (shared.FOLDER / "tickets").mkdir(parents=True)
+    self.log = self.folder / "log"
+    self.printed = io.StringIO()
+    redirect = contextlib.redirect_stdout(self.printed)
+    redirect.__enter__()
+    self.addCleanup(redirect.__exit__, None, None, None)
+
+  def temporary(self):
+    folder = tempfile.TemporaryDirectory()
+    self.addCleanup(folder.cleanup)
+    return folder.name
+
+  def job(self, name, seconds):
+    child = subprocess.Popen([sys.executable, "-c", JOB, str(HERE), str(shared.FOLDER), str(self.log), name, str(seconds)])
+    self.addCleanup(lambda: child.poll() is None and (child.kill(), child.wait()))
+    return child
+
+  def wait_for(self, text):
+    deadline = time.monotonic() + 20
+    while not (self.log.exists() and text in self.log.read_text()):
+      self.assertLess(time.monotonic(), deadline, f"no {text}")
+      time.sleep(0.05)
+
+
+class TurnTest(QueueTest):
+  def test_jobs_never_overlap(self):
+    for child in [self.job(name, 0.3) for name in "abc"]:
+      self.assertEqual(child.wait(timeout=30), 0)
+    lines = self.log.read_text().split()[::2]
+    self.assertEqual(lines[::2], lines[1::2])
+    self.assertEqual(sorted(set(lines)), ["a", "b", "c"])
+    self.assertEqual(shared.tickets(), [])
+
+  def test_a_killed_job_blocks_nobody(self):
+    child = self.job("a", 60)
+    self.wait_for("a begins")
+    child.kill()
+    child.wait()
+    self.assertEqual(self.job("b", 0).wait(timeout=30), 0)
+    self.assertEqual(shared.tickets(), [])
+
+  def test_without_waiting_it_names_who_is_first(self):
+    self.job("a", 60)
+    self.wait_for("a begins")
+    with self.assertRaisesRegex(shared.Busy, shared.App.name):
+      with shared.turn(0):
+        self.fail("two jobs at once")
+    self.assertEqual(len(shared.tickets()), 1)
+
+  def test_the_ticket_of_a_number_that_another_process_has_now_is_dead(self):
+    shared.write("tickets/1-1.json", {"app": "Old", "folder": "", "pid": os.getpid(), "born": "long ago"})
+    with shared.turn(0):
+      self.assertEqual(len(shared.tickets()), 1)
+
+  def test_another_form_of_the_queue_is_not_touched(self):
+    shared.write("contract.json", shared.CONTRACT + 1)
+    with self.assertRaises(shared.Refused):
+      with shared.turn(0):
+        self.fail("unknown form")
+
+
+class Machines(QueueTest):
+  """Tart with made-up VMs, each with a folder of its own."""
+
+  def setUp(self):
+    super().setUp()
+    self.known, self.commands, self.vm_process = {}, [], None
+    for target in (shared, tartvm):
+      for name, value in (("machines", lambda *_: {key: dict(item) for key, item in self.known.items()}), ("tart", self.tart),
+                          ("disk_image", lambda name: self.folder / "vms" / name / "disk.img")):
+        patch = mock.patch.object(target, name, value)
+        patch.start()
+        self.addCleanup(patch.stop)
+    patch = mock.patch.object(tartvm, "LOCK", self.folder / "lock")
+    patch.start()
+    self.addCleanup(patch.stop)
+
+  def make(self, name, state="stopped"):
+    folder = self.folder / "vms" / name
+    folder.mkdir(parents=True)
+    (folder / "disk.img").write_text("")
+    (folder / "config.json").write_text(json.dumps({"macAddress": f"mac {name} {time.time_ns()}"}))
+    self.known[name] = {"State": state}
+
+  def tart(self, command, *arguments, **_):
+    self.commands.append((command, *arguments[:2]) if command != "stop" else (command, arguments[0]))
+    if command == "clone":
+      self.make(arguments[1])
+    elif command == "delete":
+      del self.known[arguments[0]]
+      for path in sorted((self.folder / "vms" / arguments[0]).iterdir()):
+        path.unlink()
+      (self.folder / "vms" / arguments[0]).rmdir()
+    elif command == "stop":
+      self.vm_process.kill()
+      self.vm_process.wait()
+      self.known[arguments[0]]["State"] = "stopped"
+    return mock.Mock(returncode=0)
+
+  def both(self, state="stopped"):
+    for name in (shared.CLEAN, shared.NAME):
+      self.make(name)
+      shared.write("owner.json", {**(shared.read("owner.json") or {}), name: shared.mark(name)})
+    self.known[shared.NAME]["State"] = state
+    shared.write("members.json", MEMBERS)
+
+  def running(self, name=None):
+    """A process that looks like Tart with this VM."""
+    self.vm_process = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)", "run", name or shared.NAME])
+    self.addCleanup(lambda: self.vm_process.poll() is None and (self.vm_process.kill(), self.vm_process.wait()))
+    return shared.process(self.vm_process.pid)
+
+
+DEAD = {"pid": 1, "born": "long ago"}
+
+
+class RecoverTest(Machines):
+  def refused(self):
+    with self.assertRaises(shared.Refused):
+      shared.recover()
+    self.assertEqual(self.commands, [])
+
+  def test_a_vm_of_somebody_else_is_never_touched(self):
+    self.make(shared.NAME, "running")
+    self.refused()
+    self.known[shared.NAME]["State"] = "stopped"
+    for command in (lambda: shared.delete(shared.NAME), lambda: shared.remove(mock.Mock(wait=0))):
+      with self.assertRaises(shared.Refused):
+        command()
+    self.assertEqual(self.commands, [])
+
+  def test_the_same_name_made_again_is_a_vm_of_somebody_else(self):
+    self.both()
+    self.tart("delete", shared.CLEAN)
+    self.make(shared.CLEAN)
+    self.commands.clear()
+    with self.assertRaises(shared.Refused):
+      shared.remove(mock.Mock(wait=0))
+    self.assertEqual(self.commands, [])
+
+  def test_a_running_vm_without_a_state_is_not_touched(self):
+    self.both("running")
+    self.refused()
+
+  def test_a_running_vm_of_a_living_job_is_not_touched(self):
+    self.both("running")
+    shared.write("state.json", {"app": "One", "job": shared.process(os.getpid()), "vm": self.running()})
+    self.refused()
+
+  def test_a_running_vm_of_another_process_is_not_touched(self):
+    self.both("running")
+    shared.write("state.json", {"app": "One", "job": DEAD, "vm": DEAD})
+    self.refused()
+    shared.write("state.json", {"app": "One", "job": DEAD, "vm": self.running("another-vm")})
+    self.refused()
+    shared.write("state.json", {"app": "One", "job": DEAD, "vm": None})
+    self.refused()
+
+  def test_what_a_dead_job_left_is_stopped_and_made_again(self):
+    self.both("running")
+    shared.write("state.json", {"app": "One", "job": DEAD, "vm": self.running()})
+    shared.recover()
+    self.assertEqual(self.commands, [("stop", shared.NAME), ("delete", shared.NAME), ("clone", shared.CLEAN, shared.NAME)])
+    self.assertIsNone(shared.read("state.json"))
+    self.assertTrue(shared.own(shared.NAME, self.known))
+    self.commands.clear()
+    shared.recover()
+    self.assertEqual(self.commands, [])
+
+  def test_a_first_join_that_died_leaves_nothing(self):
+    self.both()
+    shared.forget("members.json")
+    shared.write("state.json", {"app": "One", "job": DEAD, "vm": DEAD})
+    shared.recover()
+    self.assertEqual(self.commands, [("delete", shared.NAME)])
+
+  def test_without_the_copy_nothing_is_deleted(self):
+    self.both()
+    self.tart("delete", shared.CLEAN)
+    self.commands.clear()
+    shared.write("state.json", {"app": "One", "job": DEAD, "vm": DEAD})
+    self.refused()
+
+
+class SmokeTest(Machines):
+  """Whole jobs with a made-up app and guest."""
+
+  def setUp(self):
+    super().setUp()
+    self.both()
+    self.vm, self.app, self.closed = mock.Mock(), mock.Mock(), []
+    self.vm.start.side_effect = lambda: shared.write("state.json", {"app": "One", "job": DEAD, "vm": DEAD})
+    self.vm.wait_for.side_effect = lambda _, body, *__: body()
+    self.vm.run.return_value.returncode = 0
+    self.vm.close.side_effect = lambda: self.closed.append(True)
+    self.app.confirm.return_value = self.app.new_build.return_value = self.app.smoke.return_value = "fine"
+    self.look = mock.Mock(side_effect=lambda *_: {"Two": {"code": ["1"], "process": ["7"]}})
+
+  def smoke(self, candidate=None):
+    app = mock.Mock(apart=(), own_settings=(), PERMISSIONS=())
+    app.name = "One"
+    begin = lambda args, output, window=False: (self.vm, self.app, tartvm.Report(output, {"app": "One"}))
+    (self.folder / "output").mkdir(exist_ok=True)
+    with mock.patch.multiple(shared, App=app, begin=begin, look=self.look), \
+         mock.patch.multiple(shared.vmtest, unpack=mock.Mock(return_value=("zip", {})), identity=mock.Mock(return_value=("v1", "abc")),
+                             install_candidate=mock.DEFAULT, note_version=mock.Mock(return_value="v1")):
+      code = shared.smoke(mock.Mock(wait=0, candidate=candidate), self.folder / "output", self.folder)
+    self.assertEqual(self.closed, [True])
+    return code, json.loads((self.folder / "output/smoke.json").read_text())["verdict"]
+
+  def test_a_good_job_leaves_the_vm_for_the_next(self):
+    self.assertEqual(self.smoke(), (0, "PASS"))
+    self.assertIsNone(shared.read("state.json"))
+    self.assertNotIn("Two", str(self.app.mock_calls))
+
+  def test_a_change_of_another_app_fails_and_the_vm_is_made_again(self):
+    self.look.side_effect = [{"Two": {"code": ["1"], "process": ["7"]}}, {"Two": {"code": ["2"], "process": ["7"]}}]
+    self.assertEqual(self.smoke(), (1, "FAIL"))
+    self.assertIn("changed: Two: code", self.printed.getvalue())
+    self.commands.clear()
+    shared.recover()
+    self.assertEqual(self.commands, [("delete", shared.NAME), ("clone", shared.CLEAN, shared.NAME)])
+
+  def test_a_candidate_never_stays(self):
+    self.assertEqual(self.smoke("One.app"), (0, "PASS"))
+    self.assertIsNotNone(shared.read("state.json"))
+
+  def test_a_missing_permission_is_no_pass(self):
+    self.app.new_build.side_effect = tartvm.Skipped("macOS wants a person")
+    self.assertEqual(self.smoke("One.app"), (3, "INCOMPLETE"))
+
+  def test_a_job_over_its_time_ends(self):
+    self.app.smoke.side_effect = lambda: time.sleep(30)
+    started = time.monotonic()
+    with mock.patch.object(shared, "LIMIT", 1):
+      self.assertEqual(self.smoke(), (1, "FAIL"))
+    self.assertLess(time.monotonic() - started, 10)
+    self.assertIsNotNone(shared.read("state.json"))
+    self.assertEqual(signal.alarm(0), 0)
+
+  def test_an_app_that_did_not_join_starts_nothing(self):
+    shared.write("members.json", {"Two": MEMBERS["Two"]})
+    with self.assertRaises(shared.Refused):
+      self.smoke()
+    self.vm.start.assert_not_called()
+
+
+class LookTest(unittest.TestCase):
+  def test_a_restart_changes_only_the_process(self):
+    before = {"Two": {"code": ["1"], "process": ["7"]}}
+    for after, restarted, good in (({"code": ["1"], "process": ["7"]}, False, True), ({"code": ["1"], "process": ["8"]}, False, False),
+                                   ({"code": ["1"], "process": ["8"]}, True, True), ({"code": ["1"], "process": []}, True, False),
+                                   ({"code": ["2"], "process": ["8"]}, True, False)):
+      with mock.patch.object(shared, "look", return_value={"Two": after}):
+        if good:
+          shared.unchanged(None, {"Two": {}}, before, restarted)
+        else:
+          with self.assertRaises(tartvm.Failed):
+            shared.unchanged(None, {"Two": {}}, before, restarted)
+
+  def test_the_program_of_the_guest_compiles_and_changes_nothing(self):
+    compile(shared.LOOK, "look.py", "exec")
+    self.assertIn("-readonly", shared.LOOK)
+
+
+if __name__ == "__main__":
+  unittest.main()

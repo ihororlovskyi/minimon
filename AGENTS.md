@@ -6,7 +6,7 @@ app is in `Sources/minimon`, the tests in `Tests/minimonTests`.
 ## Work and checks
 
 1. Before a commit run what CI runs: `python3 scripts/test-installer.py -v`,
-   `python3 scripts/vm/test_vmtest.py` and
+   `python3 scripts/vm/test_vmtest.py`, `python3 scripts/vm/test_shared.py` and
    `xcodebuild test -project minimon.xcodeproj -scheme minimon -destination 'platform=macOS,arch=arm64'`.
 1. Change project settings and the version (always `0.0.N`) in `project.yml`, then run
    `xcodegen generate` and commit `minimon.xcodeproj` too: CI and the release build use the tracked
@@ -23,9 +23,11 @@ app is in `Sources/minimon`, the tests in `Tests/minimonTests`.
       tested. `open` keeps the VM in a window for a person.
    1. When macOS wants a person, do not get around it: report that one blocker. Never use an account or a password
       of the Mac itself, never print a value of `.env/.env` and never commit the file.
+   1. `scripts/vm-test.sh shared smoke` is a quick look in one VM shared with other apps, one job at a time. Its verdict
+      `Smoke` never accepts a release: only `run` and `functional` in clean clones do. Change only this app there.
    1. macOS allows two running VMs: never stop or change one you did not start.
-1. The runner has tests of its own, which need no VM and run in CI: `python3 scripts/vm/test_vmtest.py`. A new
-   function of the app needs its check in `scripts/test-vm.py` and its line in `scripts/vm/app.py`.
+1. The runner has tests of its own, which need no VM and run in CI: `python3 scripts/vm/test_vmtest.py` and
+   `python3 scripts/vm/test_shared.py`. A new function of the app needs its check in `scripts/test-vm.py` and its line in `scripts/vm/app.py`.
 
 ## Git and replies
 

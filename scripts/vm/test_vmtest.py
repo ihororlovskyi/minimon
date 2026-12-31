@@ -322,14 +322,15 @@ class KeepTest(unittest.TestCase):
 
   def test_open_leaves_the_questions_of_macos_to_the_person(self):
     self.shown, self.archive = ["Approval Required"], "candidate.zip"
-    vm, app = mock.Mock(), mock.Mock(hosts=())
-    app.for_person.side_effect = tartvm.Skipped("macOS asks")
-    self.assertEqual(self.clone(vmtest.open_for_person, app, vm), 3)
-    self.assertIn("LoginItems", vm.run.call_args.args[0])
-    app.for_person.assert_called_once()
-    self.assertEqual(self.order, ["install_candidate", "start_at_login", "for_person"])
-    app.new_build.assert_not_called()
-    vm.destroy.assert_not_called()
+    # System Settings has one window: a question about a permission gets it.
+    for permissions, page in (((), True), (("Accessibility",), False)):
+      vm, app = mock.Mock(), mock.Mock(hosts=(), PERMISSIONS=permissions)
+      app.for_person.side_effect = tartvm.Skipped("macOS asks")
+      self.assertEqual(self.clone(vmtest.open_for_person, app, vm), 3)
+      self.assertEqual(any("LoginItems" in str(call) for call in vm.run.call_args_list), page)
+      self.assertEqual(self.order, ["install_candidate", "start_at_login", "for_person"])
+      app.new_build.assert_not_called()
+      vm.destroy.assert_not_called()
 
   def test_open_of_the_ready_vm_stays(self):
     vm, app = mock.Mock(), mock.Mock(hosts=())

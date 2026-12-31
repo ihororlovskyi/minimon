@@ -77,6 +77,30 @@ memory. MiniMon needs no permission.
 A VM either has a counter of the GPU load or has none, so one of the checks `gpu` and `gpu-missing` is always skipped and the
 verdict is at best `INCOMPLETE`. Check the other half on a Mac.
 
+## The shared VM
+
+A second way to test, for speed and for what shows only when several apps live together. It is a pilot.
+
+```sh
+scripts/vm-test.sh shared status            # who is in the VM, who waits, who works; starts nothing
+scripts/vm-test.sh shared join              # once: installs the released app into the VM, which keeps it
+scripts/vm-test.sh shared smoke             # a quick look at the app next to the others
+scripts/vm-test.sh shared smoke --candidate <path>
+scripts/vm-test.sh shared remove            # deletes both VMs of this queue
+```
+
+1. The VM `apps-shared` runs only during a job. `apps-shared-clean` is its stopped copy from the last `join`. After a candidate, a
+   failure or a job that died the next job makes the first one again from the copy.
+2. One job works at a time, in the order they came. `--wait MINUTES` waits for the turn and for a place. Nobody takes the turn away
+   by force, and a job ends itself after 15 minutes. The queue is the folder
+   `~/Library/Application Support/Tart VM Queue/apps-shared` on this Mac.
+3. A job changes only the app of this repository. Before and after it the code, settings, files, permissions and process of the others
+   are compared, and a difference is a `FAIL`. The report names what changed and shows no value.
+4. Permissions are given by a person, once, in the window of `join`. MiniMon needs none, so no window opens for it.
+5. A VM with one of the two names that this queue did not make belongs to somebody else: nothing is touched, and the job does not start.
+6. The verdict is `Smoke`, in `smoke.json`. It is never a proof of a clean installation, and none of `Lifecycle` or `Functional`: a
+   release is accepted with `run` and `functional`, each in a clean clone of its own.
+
 ## Rules
 
 1. Never put a real account, key or password into the VM or into a test, and never print or commit a value of `.env/.env`.
@@ -87,8 +111,9 @@ verdict is at best `INCOMPLETE`. Check the other half on a Mac.
 
 ## CI
 
-`python3 scripts/vm/test_vmtest.py` tests the runner itself, its verdicts, its reports and what it leaves behind. It needs no VM
-and no `.env/.env`, runs in the CI of every pull request, and a failure makes the CI red. GitHub's runners cannot start a VM, so
+`python3 scripts/vm/test_vmtest.py` tests the runner itself, its verdicts, its reports and what it leaves behind, and
+`python3 scripts/vm/test_shared.py` the queue of the shared VM. They need no VM and no `.env/.env`, run in the CI of
+every pull request, and a failure makes the CI red. GitHub's runners cannot start a VM, so
 `run` and `functional` are a stage of their own on an Apple Silicon Mac. A green CI is no proof of them.
 
 Later that Mac can be a runner of its own. On a dedicated Apple Silicon Mac the same commands work
@@ -103,4 +128,4 @@ stranger: a build runs its code on that Mac before the VM starts.
 2. `functional.py` starts `scripts/test-vm.py` and judges its report. The contract of that script is at its top.
 3. `app.py` is what is special about MiniMon.
 4. `account.py` reads `.env/.env`.
-5. After a change run `python3 scripts/vm/test_vmtest.py`, then `run` and `functional`.
+5. After a change run `python3 scripts/vm/test_vmtest.py` and `python3 scripts/vm/test_shared.py`, then `run` and `functional`.
