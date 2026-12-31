@@ -33,7 +33,7 @@ sys.dont_write_bytecode = True
 from account import PASSWORD, USERNAME, username  # noqa: E402
 from app import App  # noqa: E402
 from functional import CODES, functional, save_verdict  # noqa: E402
-from tartvm import (Busy, Failed, GIB, MIN_FREE_DISK, Refused, Report, VM, check_host, check_mac, fingerprint,  # noqa: E402
+from tartvm import (Busy, Failed, GIB, MIN_FREE_DISK, Refused, Report, Skipped, VM, check_host, check_mac, fingerprint,  # noqa: E402
                     free_disk, machines, tart, tart_path, wait_for_slot)
 
 ROOT = Path(__file__).resolve().parent.parent.parent
@@ -157,9 +157,13 @@ def first_install(report, vm, app):
 
 def from_ready(report, vm, app):
   """A clone of the VM of `prepare`: nothing is installed or allowed again."""
-  report.check("install", "the app is installed already", lambda: installed(vm, app))
-  report.check("authorize", "authorization kept by the clone", app.confirm, ["install"])
+  report.check("installed", "the app is installed already", lambda: installed(vm, app))
+  report.check("authorize", "authorization kept by the clone", app.confirm, ["installed"])
   return "authorize"
+
+
+def not_in_ready():
+  raise Skipped("the ready VM holds the app already. Only the clean profile tests this")
 
 
 def update(report, vm, app, archive, needs):
@@ -199,7 +203,10 @@ def disposable(vm, report, template):
     yield
   finally:
     report.vm = None
-    vm.destroy()
+    try:
+      vm.destroy()
+    except (Failed, subprocess.TimeoutExpired, OSError) as reason:
+      print(f"The clone {vm.name} may be left: {reason}", file=sys.stderr)
     report.facts["template unchanged"] = fingerprint(template) == original
     report.facts["test clone deleted"] = vm.name not in machines()
 
@@ -219,12 +226,17 @@ def finish(report, output):
 def run(args, output, work):
   vm, app, report, archive, template = start(args, output, work)
   with disposable(vm, report, template):
-    ready = (from_ready if args.profile == "ready" else first_install)(report, vm, app)
-    if not archive and report.result("install") == "passed":
+    if args.profile == "ready":
+      ready, there = from_ready(report, vm, app), "installed"
+      report.check("install", "released version from Homebrew", not_in_ready)
+      report.check("open", "first open through Finder", not_in_ready)
+    else:
+      ready, there = first_install(report, vm, app), "install"
+    if not archive and report.result(there) == "passed":
       report.facts["candidate version"], report.facts["candidate commit"] = identity(app_info(vm, app))
     ready = update(report, vm, app, archive, ready)
     report.check("restart", "restart of macOS and login", lambda: restart(vm, app), [ready])
-    report.check("uninstall", "uninstall with Homebrew", lambda: uninstall(vm, app), ["install"])
+    report.check("uninstall", "uninstall with Homebrew", lambda: uninstall(vm, app), [there])
   code = finish(report, output)
   result = next(word for word, number in CODES.items() if number == code)
   rows = [{"function": item["title"], "result": item["result"], "checks": [item["id"]]} for item in report.items]

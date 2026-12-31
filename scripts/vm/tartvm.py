@@ -133,10 +133,11 @@ class VM:
   def start(self):
     if self.name in machines():
       raise Refused(f"A VM {self.name} already exists.")
+    # Set before: a clone that was interrupted has to go too.
+    self.created = True
     result = tart("clone", self.template, self.name, timeout=600)
     if result.returncode:
       raise Refused("tart clone: " + result.stderr.decode())
-    self.created = True
     options = ["--no-clipboard", "--no-audio"] + ([] if self.window else ["--no-graphics"])
     self.launch(options)
     try:
@@ -208,16 +209,21 @@ class VM:
     # A second Control-C must not leave the clone behind.
     handlers = {name: signal.signal(name, signal.SIG_IGN) for name in (signal.SIGINT, signal.SIGTERM)}
     try:
-      tart("stop", self.name, "--timeout", "20", timeout=90)
+      try:
+        tart("stop", self.name, "--timeout", "20", timeout=90)
+      except subprocess.TimeoutExpired:
+        # The process of this clone is ended below.
+        pass
       if self.process:
         try:
           self.process.wait(timeout=30)
         except subprocess.TimeoutExpired:
           self.process.kill()
           self.process.wait()
-      result = tart("delete", self.name, timeout=120)
-      if result.returncode:
-        raise Failed(f"Could not delete {self.name}: {result.stderr.decode()}")
+      if self.name in machines():
+        result = tart("delete", self.name, timeout=120)
+        if result.returncode:
+          raise Failed(f"Could not delete {self.name}: {result.stderr.decode()}")
       self.created = False
     finally:
       for name, handler in handlers.items():

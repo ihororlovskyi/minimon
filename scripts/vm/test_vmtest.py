@@ -91,6 +91,44 @@ class HostTest(unittest.TestCase):
     self.assertEqual(sleep.call_count, 2)
 
 
+class CloneTest(unittest.TestCase):
+  """What a real VM object asks of Tart when something goes wrong."""
+
+  def destroy(self, vm, stop=None):
+    calls = []
+
+    def tart(*arguments, **_):
+      calls.append(arguments[:2])
+      if arguments[0] == "stop" and stop:
+        raise stop
+      return mock.Mock(returncode=0, stderr=b"")
+
+    with mock.patch.object(tartvm, "tart", side_effect=tart), \
+         mock.patch.object(tartvm, "machines", side_effect=lambda: {} if ("delete", vm.name) in calls else {vm.name: {}}):
+      vm.destroy()
+    return calls
+
+  def test_an_interrupted_clone_is_deleted(self):
+    vm = tartvm.VM("base", "vmtest-x", "/tmp")
+    with mock.patch.object(tartvm, "machines", return_value={}), \
+         mock.patch.object(tartvm, "tart", side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
+      vm.start()
+    self.assertIn(("delete", "vmtest-x"), self.destroy(vm))
+
+  def test_a_stop_that_hangs_ends_the_process_and_deletes(self):
+    vm = tartvm.VM("base", "vmtest-x", "/tmp")
+    vm.created, vm.process = True, mock.Mock()
+    vm.process.wait.side_effect = [subprocess.TimeoutExpired("tart", 30), 0]
+    self.assertIn(("delete", "vmtest-x"), self.destroy(vm, subprocess.TimeoutExpired("tart", 90)))
+    vm.process.kill.assert_called_once()
+
+  def test_a_name_that_exists_is_not_touched(self):
+    vm = tartvm.VM("base", "vmtest-x", "/tmp")
+    with mock.patch.object(tartvm, "machines", return_value={"vmtest-x": {}}), self.assertRaises(tartvm.Refused):
+      vm.start()
+    self.assertEqual(self.destroy(vm), [])
+
+
 class ElementsTest(unittest.TestCase):
   def test_only_a_missing_app_is_an_empty_window(self):
     vm = tartvm.VM("base", "vmtest-x", "/tmp")
@@ -135,13 +173,14 @@ class KeepTest(unittest.TestCase):
 class RunTest(unittest.TestCase):
   """The verdict of `run` and what it leaves behind."""
 
-  def run_with(self, fail=None, known=(), changed=False):
+  def run_with(self, fail=None, known=(), changed=False, profile="clean", left=None):
     vm, app = mock.Mock(), mock.Mock(hosts=())
     vm.name = "vmtest-x"
     vm.run.return_value.text = "14.8"
+    vm.destroy.side_effect = left
     if fail:
       app.authorize.side_effect = fail
-    with tempfile.TemporaryDirectory() as folder, contextlib.redirect_stdout(io.StringIO()):
+    with tempfile.TemporaryDirectory() as folder, contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
       report = tartvm.Report(folder, {})
       with mock.patch.object(vmtest, "start", return_value=(vm, app, report, None, "base")), \
            mock.patch.object(vmtest, "machines", return_value=dict.fromkeys(known)), \
@@ -149,7 +188,7 @@ class RunTest(unittest.TestCase):
            mock.patch.object(vmtest, "app_info", return_value={"CFBundleShortVersionString": "0.0.1"}), \
            mock.patch.multiple(vmtest, install_release=mock.DEFAULT, open_past_gatekeeper=mock.DEFAULT, rebuild=mock.DEFAULT,
                                restart=mock.DEFAULT, uninstall=mock.DEFAULT):
-        code = vmtest.run(mock.Mock(profile="clean"), Path(folder), None)
+        code = vmtest.run(mock.Mock(profile=profile), Path(folder), None)
       vm.destroy.assert_called_once()
       return code, json.loads((Path(folder) / "lifecycle.json").read_text())
 
@@ -162,6 +201,19 @@ class RunTest(unittest.TestCase):
   def test_a_clone_left_behind_or_a_changed_template_is_a_failure(self):
     self.assertEqual(self.run_with(known=["vmtest-x"])[0], 1)
     self.assertEqual(self.run_with(changed=True)[0], 1)
+    code, data = self.run_with(known=["vmtest-x"], left=subprocess.TimeoutExpired("tart", 120))
+    self.assertEqual((code, data["verdict"]), (1, "FAIL"))
+
+  def test_the_ready_profile_is_no_full_life_cycle(self):
+    code, data = self.run_with(profile="ready")
+    self.assertEqual((code, data["verdict"]), (3, "INCOMPLETE"))
+    skipped = [row["checks"] for row in data["functions"] if row["result"] == "skipped"]
+    self.assertEqual(skipped, [["install"], ["open"]])
+
+  def test_a_pass_has_every_step(self):
+    _, data = self.run_with()
+    self.assertEqual([row["checks"][0] for row in data["functions"]],
+                     ["install", "open", "authorize", "update", "authorize-update", "restart", "uninstall"])
 
   def test_both_reports_have_one_form(self):
     app = mock.Mock(functions={"reads": ("a",)}, apart=())
