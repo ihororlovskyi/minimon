@@ -22,6 +22,7 @@ import fcntl
 import json
 import os
 from pathlib import Path
+import secrets
 import shlex
 import shutil
 import signal
@@ -76,8 +77,18 @@ for name, app in json.loads(sys.argv[1]).items():
              for top in ("/Library", home)]
   if app["allowed"] and not any(allowed):
     sys.exit(f"no permission of {name} is in the lists of macOS")
+  run("codesign", "--verify", "--deep", "--strict", app["path"])
+  # What macOS starts at login, in blocks that begin with their number.
+  known = run("sudo", "-n", "sfltool", "dumpbtm").decode()
+  if "Disposition:" not in known:
+    sys.exit("macOS names nothing that starts at login")
+  login = [re.findall(r"Disposition: \\[(\\w+), (\\w+)", block) for block in re.split(r"\\n *#\\d+:", known)
+           if re.search("Bundle Identifier: " + re.escape(app["bundle"]) + r"\\s", block)]
+  if not login:
+    sys.exit(f"{name} is in no list of what starts at login")
   result[name] = {
     "code": code,
+    "start at login": login,
     # AppKit writes its own keys, such as places of windows and icons.
     "settings": digest(json.dumps({key: repr(value) for key, value in settings.items()
                                    if not key.startswith("NS") and key not in app["own"]}, sort_keys=True).encode()),
@@ -87,6 +98,14 @@ for name, app in json.loads(sys.argv[1]).items():
   }
 print(json.dumps(result))
 '''
+
+
+# Notes its own process and then becomes Tart, so there is no moment with a running VM that nobody noted.
+NOTE = '''set -e
+printf '{"pid": %s, "born": "%s"}' $$ "$(LC_ALL=C ps -o lstart= -p $$)" > "$1.new"
+mv "$1.new" "$1"
+shift
+exec "$@"'''
 
 
 class OverTime(BaseException):
@@ -120,7 +139,7 @@ def process(pid):
 
 
 def alive(known):
-  return bool(known and known["born"]) and process(known["pid"])["born"] == known["born"]
+  return bool(known and known["born"]) and process(known["pid"])["born"] == known["born"].strip()
 
 
 # The turn
@@ -191,23 +210,33 @@ def own(name, known):
   """Whether the VM is there. Stops at one that this queue did not make: it belongs to somebody else."""
   if name not in known:
     return False
-  owner = read("owner.json") or {}
-  making = owner.get("making")
-  if making and making["name"] == name and 0 <= mark(name)[2] - making["since"] <= 600:
-    # Its job died after the clone and before the note.
-    write("owner.json", {name: mark(name), **{key: value for key, value in owner.items() if key not in (name, "making")}})
-  elif owner.get(name) != mark(name):
+  if (read("owner.json") or {}).get(name) != mark(name):
     raise Refused(f"the VM {name} was not made by this queue. Nothing was touched. Find its owner, or delete it yourself")
   return True
 
 
 def copy(source, name):
+  """The clone gets a name that nobody can guess, is noted, and only then gets its own: at no moment is it a VM without an owner."""
   if name in machines():
-    raise Refused(f"A VM {name} already exists.")
-  owner = {key: value for key, value in (read("owner.json") or {}).items() if key != "making"}
-  write("owner.json", {**owner, "making": {"name": name, "since": int(time.time())}})
-  VM(source, name, FOLDER).clone()
-  write("owner.json", {**owner, name: mark(name)})
+    raise Refused(f"a VM {name} is there already. Nothing was touched")
+  making = f"{name}-{secrets.token_hex(8)}"
+  owner = {**(read("owner.json") or {}), "making": making}
+  write("owner.json", owner)
+  VM(source, making, FOLDER).clone()
+  write("owner.json", {**owner, name: mark(making)})
+  result = tart("rename", making, name, timeout=120)
+  if result.returncode or not own(name, machines()):
+    raise Refused(f"tart rename {making} {name}: {result.stderr.decode()}")
+
+
+def clear():
+  """Deletes the clone of a job that died before it got its name."""
+  making = (read("owner.json") or {}).get("making")
+  known = machines()
+  if making in known:
+    if known[making]["State"] != "stopped":
+      raise Refused(f"{making} is {known[making]['State']}. Nothing was deleted")
+    tart("delete", making, timeout=120)
 
 
 def delete(name):
@@ -231,7 +260,7 @@ def remake():
 
 def save(members):
   """After a good `join`: `apps-shared` is right, and its copy follows. A job that dies here is finished by the next one."""
-  write("state.json", {"app": App.name, "job": process(os.getpid()), "vm": None, "saving": members})
+  write("state.json", {"app": App.name, "job": process(os.getpid()), "saving": members})
   delete(CLEAN)
   copy(NAME, CLEAN)
   write("members.json", members)
@@ -240,10 +269,11 @@ def save(members):
 
 def recover():
   """The holder of the turn cleans up after a job that died or did damage: state.json is what such a job leaves."""
+  clear()
   state, known = read("state.json"), machines()
-  if known.get(NAME, {}).get("State") == "running":
+  vm = read("vm.json") if state else None
+  if known.get(NAME, {}).get("State") == "running" or alive(vm):
     own(NAME, known)
-    vm = (state or {}).get("vm")
     command = subprocess.run(["ps", "-o", "command=", "-p", str(vm["pid"])], capture_output=True, text=True).stdout.split() if vm else []
     if not alive(vm) or alive(state["job"]) or "run" not in command or command[-1] != NAME:
       raise Refused(f"{NAME} runs, and nothing proves that a dead job left it. Somebody may be at work there. Nothing was touched")
@@ -277,10 +307,10 @@ class SharedVM(VM):
 
   def launch(self, options):
     # Written before the start: whoever finds the file knows that the VM may not be as it was.
-    state = {"app": App.name, "job": process(os.getpid()), "vm": None}
-    write("state.json", state)
+    forget("vm.json")
+    write("state.json", {"app": App.name, "job": process(os.getpid())})
+    self.starter = ("/bin/sh", "-c", NOTE, "sh", str(FOLDER / "vm.json"))
     super().launch(options)
-    write("state.json", {**state, "vm": process(self.process.pid)})
 
   def close(self):
     if not self.process or self.stopped():
@@ -363,7 +393,7 @@ def unchanged(vm, apps, before, restarted=False):
              if (not value if restarted and part == "process" else value != before[name][part])]
   if changed:
     raise Failed("changed: " + ", ".join(changed))
-  return f"{', '.join(apps)}: the same code, settings, files and permissions, " + ("running" if restarted else "the same process")
+  return f"{', '.join(apps)}: the same code, settings, files, permissions and start at login, " + ("running" if restarted else "the same process")
 
 
 # Commands
@@ -383,7 +413,7 @@ def begin(args, output, window=False):
 
 
 def end(report, output):
-  code = vmtest.finish(report, output)
+  code = vmtest.finish(report, output, ("login", "others-before", "update", "authorize", "icons", "smoke", "others"))
   result = next(word for word, number in CODES.items() if number == code)
   rows = [{"function": item["title"], "result": item["result"], "checks": [item["id"]]} for item in report.items]
   print(save_verdict(output, "Smoke", App, result, code, rows, report.facts))
@@ -485,7 +515,7 @@ def remove(args, *_):
         raise Refused(f"{name} is {known[name]['State']}. Nothing was deleted")
     for name in (NAME, CLEAN):
       delete(name)
-    for name in ("state.json", "members.json", "owner.json"):
+    for name in ("state.json", "vm.json", "members.json", "owner.json"):
       forget(name)
   print(f"{NAME} and {CLEAN} are gone")
   return 0

@@ -35,8 +35,9 @@ with shared.turn(1):
 MEMBERS = {"One": {"bundle": "one", "process": "one", "path": "/Applications/One.app", "own": []},
            "Two": {"bundle": "two", "process": "two", "path": "/Applications/Two.app", "own": []}}
 # What the program of the guest calls. Each can be told to fail.
-TOOLS = {"codesign": 'echo "CDHash=abc" >&2', "defaults": 'echo "<plist version=\\"1.0\\"><dict/></plist>"', "sudo": "echo row",
-         "pgrep": "echo 7"}
+BLOCK = " #1:\\n  Disposition: [%s, allowed, notified] (11)\\n  Bundle Identifier: %s\\n"
+SUDO = "case $2 in sfltool) printf '" + BLOCK + "';; *) echo row;; esac"
+TOOLS = {"sudo": SUDO % ("enabled", "one"), "codesign": 'echo "CDHash=abc" >&2', "defaults": 'echo "<plist version=\\"1.0\\"><dict/></plist>"', "pgrep": "echo 7"}
 
 
 class QueueTest(unittest.TestCase):
@@ -111,7 +112,7 @@ class Machines(QueueTest):
 
   def setUp(self):
     super().setUp()
-    self.known, self.commands, self.vm_process = {}, [], None
+    self.known, self.commands, self.vm_process, self.dies = {}, [], None, None
     for target in (shared, tartvm):
       for name, value in (("machines", lambda *_: {key: dict(item) for key, item in self.known.items()}), ("tart", self.tart),
                           ("disk_image", lambda name: self.folder / "vms" / name / "disk.img")):
@@ -130,7 +131,13 @@ class Machines(QueueTest):
     self.known[name] = {"State": state}
 
   def tart(self, command, *arguments, **_):
-    self.commands.append((command, *arguments[:2]) if command != "stop" else (command, arguments[0]))
+    if self.dies == command:
+      raise KeyboardInterrupt
+    # A clone is made under a name nobody can guess: the tests only want to know for whom.
+    if command == "rename":
+      self.commands[-1] = (*self.commands[-1][:2], arguments[1])
+    else:
+      self.commands.append((command, *arguments[:2]) if command != "stop" else (command, arguments[0]))
     if command == "clone":
       self.make(arguments[1])
     elif command == "delete":
@@ -138,6 +145,9 @@ class Machines(QueueTest):
       for path in sorted((self.folder / "vms" / arguments[0]).iterdir()):
         path.unlink()
       (self.folder / "vms" / arguments[0]).rmdir()
+    elif command == "rename":
+      os.rename(self.folder / "vms" / arguments[0], self.folder / "vms" / arguments[1])
+      self.known[arguments[1]] = self.known.pop(arguments[0])
     elif command == "stop":
       self.vm_process.kill()
       self.vm_process.wait()
@@ -159,6 +169,12 @@ class Machines(QueueTest):
 
 
 DEAD = {"pid": 1, "born": "long ago"}
+
+
+def left(job, vm):
+  """What a job with a VM leaves in the folder."""
+  shared.write("state.json", {"app": "One", "job": job})
+  shared.write("vm.json", vm)
 
 
 class RecoverTest(Machines):
@@ -191,21 +207,21 @@ class RecoverTest(Machines):
 
   def test_a_running_vm_of_a_living_job_is_not_touched(self):
     self.both("running")
-    shared.write("state.json", {"app": "One", "job": shared.process(os.getpid()), "vm": self.running()})
+    left(shared.process(os.getpid()), self.running())
     self.refused()
 
   def test_a_running_vm_of_another_process_is_not_touched(self):
     self.both("running")
-    shared.write("state.json", {"app": "One", "job": DEAD, "vm": DEAD})
+    left(DEAD, DEAD)
     self.refused()
-    shared.write("state.json", {"app": "One", "job": DEAD, "vm": self.running("another-vm")})
+    left(DEAD, self.running("another-vm"))
     self.refused()
-    shared.write("state.json", {"app": "One", "job": DEAD, "vm": None})
+    left(DEAD, None)
     self.refused()
 
   def test_what_a_dead_job_left_is_stopped_and_made_again(self):
     self.both("running")
-    shared.write("state.json", {"app": "One", "job": DEAD, "vm": self.running()})
+    left(DEAD, self.running())
     shared.recover()
     self.assertEqual(self.commands, [("stop", shared.NAME), ("delete", shared.NAME), ("clone", shared.CLEAN, shared.NAME)])
     self.assertIsNone(shared.read("state.json"))
@@ -217,7 +233,7 @@ class RecoverTest(Machines):
   def test_a_first_join_that_died_leaves_nothing(self):
     self.both()
     shared.forget("members.json")
-    shared.write("state.json", {"app": "One", "job": DEAD, "vm": DEAD})
+    left(DEAD, DEAD)
     shared.recover()
     self.assertEqual(self.commands, [("delete", shared.NAME)])
 
@@ -241,26 +257,56 @@ class RecoverTest(Machines):
         real = shared.write
         with mock.patch.object(shared, "write", dies), self.assertRaises(KeyboardInterrupt):
           # The first write of all says what is being saved.
-          real("state.json", {"app": "One", "job": DEAD, "vm": None, "saving": MEMBERS})
+          real("state.json", {"app": "One", "job": DEAD, "saving": MEMBERS})
           shared.save(MEMBERS)
         shared.recover()
         self.assertEqual(shared.read("members.json"), MEMBERS)
         self.assertIsNone(shared.read("state.json"))
         self.assertTrue(shared.own(shared.NAME, self.known) and shared.own(shared.CLEAN, self.known))
 
-  def test_a_clone_that_nobody_noted_is_known_only_while_it_is_new(self):
+  def test_a_job_that_died_between_clone_and_name_leaves_nothing(self):
+    self.both()
+    self.tart("delete", shared.CLEAN)
+    self.dies = "rename"
+    with self.assertRaises(KeyboardInterrupt):
+      shared.copy(shared.NAME, shared.CLEAN)
+    self.dies = None
+    self.assertEqual(len(self.known), 2)
+    shared.recover()
+    self.assertEqual(set(self.known), {shared.NAME})
+
+  def test_a_vm_that_somebody_makes_with_the_name_meanwhile_is_theirs(self):
+    self.both()
+    self.tart("delete", shared.CLEAN)
+    self.dies = "rename"
+    with self.assertRaises(KeyboardInterrupt):
+      shared.copy(shared.NAME, shared.CLEAN)
+    self.dies = None
     self.make(shared.CLEAN)
-    shared.write("owner.json", {"making": {"name": shared.CLEAN, "since": int(time.time()) - 1}})
-    self.assertTrue(shared.own(shared.CLEAN, self.known))
-    shared.write("owner.json", {"making": {"name": shared.CLEAN, "since": int(time.time()) - 5000}})
+    shared.clear()
     with self.assertRaises(shared.Refused):
-      shared.own(shared.CLEAN, self.known)
+      shared.delete(shared.CLEAN)
+    self.assertIn(shared.CLEAN, self.known)
+
+  def test_tart_is_noted_before_it_runs(self):
+    """The command that stands for Tart sees its own number in the file already."""
+    note = self.folder / "vm.json"
+    child = subprocess.run(["/bin/sh", "-c", shared.NOTE, "sh", str(note), "/bin/sh", "-c", 'echo $$; cat "$1"', "sh", str(note)],
+                           capture_output=True, text=True, check=True)
+    number, line = child.stdout.split("\n", 1)
+    self.assertEqual(json.loads(line)["pid"], int(number))
+    started = subprocess.Popen(["/bin/sh", "-c", shared.NOTE, "sh", str(note), "/bin/sleep", "60"])
+    self.addCleanup(lambda: (started.kill(), started.wait()))
+    deadline = time.monotonic() + 10
+    while json.loads(note.read_text())["pid"] != started.pid and time.monotonic() < deadline:
+      time.sleep(0.05)
+    self.assertTrue(shared.alive(json.loads(note.read_text())))
 
   def test_without_the_copy_nothing_is_deleted(self):
     self.both()
     self.tart("delete", shared.CLEAN)
     self.commands.clear()
-    shared.write("state.json", {"app": "One", "job": DEAD, "vm": DEAD})
+    left(DEAD, DEAD)
     self.refused()
 
 
@@ -271,7 +317,7 @@ class SmokeTest(Machines):
     super().setUp()
     self.both()
     self.vm, self.app, self.closed = mock.Mock(), mock.Mock(), []
-    self.vm.start.side_effect = lambda: shared.write("state.json", {"app": "One", "job": DEAD, "vm": DEAD})
+    self.vm.start.side_effect = lambda: left(DEAD, DEAD)
     self.vm.wait_for.side_effect = lambda _, body, *__: body()
     self.vm.run.return_value.returncode = 0
     self.vm.close.side_effect = lambda: self.closed.append(True)
@@ -333,7 +379,7 @@ class JoinTest(Machines):
     shared.write("members.json", {"Two": MEMBERS["Two"]})
     self.commands.clear()
     vm, app = mock.Mock(), mock.Mock()
-    vm.start.side_effect = lambda: shared.write("state.json", {"app": "One", "job": DEAD, "vm": DEAD})
+    vm.start.side_effect = lambda: left(DEAD, DEAD)
     vm.run.return_value.returncode = 0
     vm.wait_for.side_effect = lambda _, body, *__: next(filter(None, (body() for _ in range(3))))
     app.equip.return_value = app.confirm.return_value = "fine"
@@ -383,14 +429,21 @@ class LookTest(unittest.TestCase):
   def test_the_guest_gives_hashes(self):
     result = json.loads(self.guest(TOOLS).stdout)["One"]
     self.assertEqual((result["code"], result["process"], len(result["permissions"])), (["abc"], ["7"], 64))
+    self.assertEqual(result["start at login"], [[["enabled", "allowed"]]])
+    other = json.loads(self.guest({**TOOLS, "sudo": SUDO % ("disabled", "one")}).stdout)["One"]
+    self.assertEqual([part for part in result if result[part] != other[part]], ["start at login"])
 
   def test_a_tool_that_does_not_work_is_no_answer(self):
     for name in ("codesign", "defaults", "sudo"):
       with self.subTest(tool=name):
         self.assertNotEqual(self.guest({**TOOLS, name: "exit 1"}).returncode, 0)
     self.assertNotEqual(self.guest({**TOOLS, "codesign": "true"}).returncode, 0)
-    self.assertNotEqual(self.guest({**TOOLS, "sudo": "true"}).returncode, 0)
-    self.assertEqual(self.guest({**TOOLS, "sudo": "true"}, allowed=False).returncode, 0)
+    silent = TOOLS["sudo"].replace("echo row", "true")
+    self.assertNotEqual(self.guest({**TOOLS, "sudo": silent}).returncode, 0)
+    self.assertEqual(self.guest({**TOOLS, "sudo": silent}, allowed=False).returncode, 0)
+    self.assertNotEqual(self.guest({**TOOLS, "sudo": SUDO % ("enabled", "another")}).returncode, 0)
+    broken = 'test "$1" = --verify && exit 1; ' + TOOLS["codesign"]
+    self.assertNotEqual(self.guest({**TOOLS, "codesign": broken}).returncode, 0)
     self.assertEqual(self.guest({**TOOLS, "pgrep": "exit 1"}).returncode, 0)
 
   def test_a_restart_changes_only_the_process(self):

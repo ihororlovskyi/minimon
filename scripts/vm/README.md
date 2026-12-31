@@ -94,8 +94,8 @@ scripts/vm-test.sh shared remove            # deletes both VMs of this queue
 2. One job works at a time, in the order they came. `--wait MINUTES` waits for the turn and for a place. Nobody takes the turn away
    by force, and a job ends itself after 15 minutes; `join` has one hour more for each question to a person. The queue is the folder
    `~/Library/Application Support/Tart VM Queue/apps-shared` on this Mac.
-3. A job changes only the app of this repository. Before and after it the code, settings, files, permissions and process of the others
-   are compared, and a difference is a `FAIL`. The report names what changed and shows no value.
+3. A job changes only the app of this repository. Before and after it the code, settings, files, permissions, start at login and process of
+   the others are compared, and a difference is a `FAIL`. The report names what changed and shows no value.
 4. Permissions are given by a person, once, in the window of `join`. MiniMon needs none, so no window opens for it. When
    macOS wants a person to approve Launch at Login, `join` says so: `join --window` shows the page and waits.
 5. A VM with one of the two names that this queue did not make belongs to somebody else: nothing is touched, and the job does not start.

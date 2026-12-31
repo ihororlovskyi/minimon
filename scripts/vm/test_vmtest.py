@@ -404,6 +404,14 @@ class RunTest(unittest.TestCase):
                      ["install", "open", "authorize", "version", "update", "authorize-update", "restart", "authorize-restart",
                       "uninstall"])
 
+  def test_a_step_that_never_ran_is_no_pass(self):
+    with mock.patch.object(vmtest, "update"):
+      code, data = self.run_with()
+    self.assertEqual((code, data["verdict"]), (3, "INCOMPLETE"))
+    self.assertIn("missing", {row["result"] for row in data["functions"] if row["checks"] == ["update"]})
+    with tempfile.TemporaryDirectory() as folder, contextlib.redirect_stdout(io.StringIO()):
+      self.assertEqual(vmtest.finish(tartvm.Report(folder, {}), folder), 3)
+
   def test_both_reports_have_one_form(self):
     app = mock.Mock(functions={"reads": ("a",)}, apart=())
     app.name = "App"

@@ -41,6 +41,8 @@ from tartvm import (Busy, Failed, GIB, MIN_FREE_DISK, Refused, Report, Skipped, 
 ROOT = Path(__file__).resolve().parent.parent.parent
 READY = f"vmtest-{App.cask}-ready"
 
+# Without each of these there is no Lifecycle PASS.
+STEPS = ("install", "open", "authorize", "update", "authorize-update", "restart", "authorize-restart", "uninstall")
 WORKS = "the app has the permissions and keys it needs"
 
 GATEKEEPER = "com.apple.coreservices.uiagent"
@@ -250,15 +252,21 @@ def note_version(report, vm, app):
   return ", ".join(map(str, found))
 
 
-def finish(report, output):
+def missing(report, steps):
+  there = {item["id"] for item in report.items}
+  return [name for name in steps if name not in there]
+
+
+def finish(report, output, steps=()):
+  """`steps` are the checks that have to be in the report. One that never ran is as open as one that was skipped."""
   report.facts["finished"] = time.strftime("%Y-%m-%d %H:%M:%S %z")
   report.save()
   print(", ".join(f"{count} {name}" for name, count in report.counts().items()) + f"\n{output}/report.md")
   if report.counts()["failed"] or False in (report.facts.get("template unchanged"), report.facts.get("test clone deleted")):
     return 1
-  skipped = [item["id"] for item in report.items if item["result"] == "skipped"]
-  if skipped:
-    print("NOT TESTED: " + ", ".join(skipped))
+  skipped = [item["id"] for item in report.items if item["result"] == "skipped"] + missing(report, steps)
+  if skipped or not report.items:
+    print("NOT TESTED: " + (", ".join(skipped) or "everything"))
     return 3
   return 0
 
@@ -281,9 +289,10 @@ def run(args, output, work):
     report.check("restart", "restart of macOS and login", lambda: restart(vm, app), ["update"])
     report.check("authorize-restart", WORKS + " after the restart", app.confirm, ["restart", "authorize-update"])
     report.check("uninstall", "uninstall with Homebrew", lambda: uninstall(vm, app), [there])
-  code = finish(report, output)
+  code = finish(report, output, STEPS)
   result = next(word for word, number in CODES.items() if number == code)
   rows = [{"function": item["title"], "result": item["result"], "checks": [item["id"]]} for item in report.items]
+  rows += [{"function": name, "result": "missing", "checks": [name]} for name in missing(report, STEPS)]
   print(save_verdict(output, "Lifecycle", App, result, code, rows, report.facts))
   for title in App.apart:
     print(f"APART   {title}")
