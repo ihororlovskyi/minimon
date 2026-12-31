@@ -174,6 +174,12 @@ def restart(vm, app):
   return "restarted, logged in, the app started by itself"
 
 
+def needs_brew(vm, app):
+  """The VM of `prepare --candidate` got the app from an archive, so Homebrew has nothing to remove there."""
+  if vm.run(f"test -d /opt/homebrew/Caskroom/{app.cask}", check=False).returncode == 1:
+    raise Skipped("the app of the ready VM did not come from Homebrew. The clean profile tests this")
+
+
 def uninstall(vm, app):
   app.quit()
   vm.run(f"HOMEBREW_NO_AUTO_UPDATE=1 brew uninstall --zap --cask ihororlovskyi/tap/{app.cask}", timeout=180)
@@ -291,7 +297,8 @@ def run(args, output, work):
     update(report, vm, app, archive, there)
     report.check("restart", "restart of macOS and login", lambda: restart(vm, app), ["update"])
     report.check("authorize-restart", WORKS + " after the restart", app.confirm, ["restart", "authorize-update"])
-    report.check("uninstall", "uninstall with Homebrew", lambda: uninstall(vm, app), [there])
+    report.check("uninstall", "uninstall with Homebrew",
+                 lambda: (args.profile == "ready" and needs_brew(vm, app)) or uninstall(vm, app), [there])
   code = finish(report, output, STEPS)
   result = next(word for word, number in CODES.items() if number == code)
   rows = [{"function": item["title"], "result": item["result"], "checks": [item["id"]]} for item in report.items]

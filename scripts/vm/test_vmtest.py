@@ -430,6 +430,19 @@ class RunTest(unittest.TestCase):
           with self.assertRaisesRegex(tartvm.Refused, "Another.app"):
             vmtest.unpack(archive, work)
 
+  def test_only_the_ready_vm_may_leave_the_uninstall_out(self):
+    vm, app = mock.Mock(), mock.Mock(cask="x")
+    for code in (0, 255):
+      vm.run.return_value.returncode = code
+      self.assertIsNone(vmtest.needs_brew(vm, app))
+    vm.run.return_value.returncode = 1
+    with self.assertRaises(tartvm.Skipped):
+      vmtest.needs_brew(vm, app)
+    with mock.patch.object(vmtest, "needs_brew", side_effect=tartvm.Skipped("no")):
+      for profile, result in (("ready", "skipped"), ("clean", "passed")):
+        rows = {row["checks"][0]: row["result"] for row in self.run_with(profile=profile)[1]["functions"]}
+        self.assertEqual(rows["uninstall"], result)
+
   def test_both_reports_have_one_form(self):
     app = mock.Mock(functions={"reads": ("a",)}, apart=())
     app.name = "App"
