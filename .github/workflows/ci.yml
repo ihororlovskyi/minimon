@@ -21,6 +21,11 @@ jobs:
       - name: Test command-line installer in temporary directories
         run: python3 scripts/test-installer.py -v
 
+      - name: Test the VM runner, which needs no VM for it
+        run: |
+          python3 scripts/vm/test_vmtest.py
+          python3 scripts/vm/test_shared.py
+
       - name: Run tests
         run: |
           xcodebuild test \
