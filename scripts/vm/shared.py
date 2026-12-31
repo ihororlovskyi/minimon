@@ -35,6 +35,7 @@ sys.dont_write_bytecode = True
 from app import App  # noqa: E402
 from functional import CODES, save_verdict  # noqa: E402
 from tartvm import Busy, Failed, Refused, Report, Skipped, VM, check_host, disk_image, machines, tart, wait_for_slot  # noqa: E402
+import tartvm  # noqa: E402
 import vmtest  # noqa: E402
 
 NAME, CLEAN = "apps-shared", "apps-shared-clean"
@@ -67,8 +68,14 @@ for name, app in json.loads(sys.argv[1]).items():
     sys.exit(f"{name} has no code hash")
   settings = plistlib.loads(run("defaults", "export", app["bundle"], "-"))
   files = {}
+
+  def refused(reason):
+    # The app has no such folder.
+    if not isinstance(reason, FileNotFoundError):
+      sys.exit(f"nobody can read {reason.filename}")
+
   for folder in (app["bundle"], name):
-    for top, _, names in os.walk(os.path.join(home, "Application Support", folder)):
+    for top, _, names in os.walk(os.path.join(home, "Application Support", folder), onerror=refused):
       for item in names:
         path = os.path.join(top, item)
         files[path] = digest(open(path, "rb").read())
@@ -108,10 +115,6 @@ mv "$1.new" "$1"
 eval "exec $2>&-"
 shift 2
 exec "$@"'''
-
-
-# The lock file of the turn, while this process has it.
-held = None
 
 
 class OverTime(BaseException):
@@ -181,7 +184,6 @@ def turn(minutes):
   mine = f"tickets/{time.time_ns()}-{os.getpid()}.json"
   write(mine, {"app": App.name, "folder": str(vmtest.ROOT), **process(os.getpid())})
   deadline, shown = time.monotonic() + minutes * 60, None
-  global held
   try:
     with open(FOLDER / "lock", "w") as lock:
       while True:
@@ -189,7 +191,8 @@ def turn(minutes):
         if first == mine:
           try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            held = lock
+            # A clone that outlives its job keeps the turn until it is done.
+            tartvm.handed = (lock.fileno(),)
             break
           except BlockingIOError:
             pass
@@ -201,6 +204,7 @@ def turn(minutes):
         time.sleep(1)
       yield
   finally:
+    tartvm.handed = ()
     forget(mine)
 
 
@@ -320,7 +324,7 @@ class SharedVM(VM):
     # Written before the start: whoever finds the file knows that the VM may not be as it was.
     forget("vm.json")
     write("state.json", {"app": App.name, "job": process(os.getpid())})
-    self.starter, self.handed = ("/bin/sh", "-c", NOTE, "sh", str(FOLDER / "vm.json"), str(held.fileno())), (held.fileno(),)
+    self.starter = ("/bin/sh", "-c", NOTE, "sh", str(FOLDER / "vm.json"), str(tartvm.handed[0]))
     super().launch(options)
 
   def close(self):

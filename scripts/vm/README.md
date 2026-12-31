@@ -92,7 +92,8 @@ scripts/vm-test.sh shared remove            # deletes both VMs of this queue
 1. The VM `apps-shared` runs only during a job. `apps-shared-clean` is its stopped copy from the last `join`. After a candidate, a
    failure or a job that died the next job makes the first one again from the copy.
 2. One job works at a time, in the order they came. `--wait MINUTES` waits for the turn and for a place. Nobody takes the turn away
-   by force, and a job ends itself after 15 minutes; `join` has one hour more for each question to a person. The queue is the folder
+   by force, and the checks of a job end after 15 minutes, `join` has one hour more for each question to a person. Making and
+   deleting a VM comes on top. The queue is the folder
    `~/Library/Application Support/Tart VM Queue/apps-shared` on this Mac.
 3. A job changes only the app of this repository. Before and after it the code, settings, files, permissions, start at login and process of
    the others are compared, and a difference is a `FAIL`. The report names what changed and shows no value.

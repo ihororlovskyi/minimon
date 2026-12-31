@@ -292,7 +292,7 @@ class RecoverTest(Machines):
     """The job dies right after it started the process of the VM: nobody else gets the turn before the note, and everybody after it."""
     late = shared.NOTE.replace("printf", "sleep 1.5; printf", 1)
     with shared.turn(0):
-      number = shared.held.fileno()
+      number = tartvm.handed[0]
       child = subprocess.Popen(["/bin/sh", "-c", late, "sh", str(shared.FOLDER / "vm.json"), str(number), "/bin/sleep", "60"],
                                pass_fds=[number])
       self.addCleanup(lambda: (child.kill(), child.wait()))
@@ -303,6 +303,21 @@ class RecoverTest(Machines):
         self.fail("the turn was free before the note")
     with shared.turn(1):
       self.assertTrue(shared.alive(shared.read("vm.json")))
+
+  def test_a_clone_that_outlives_its_job_keeps_the_turn(self):
+    fake, done = self.folder / "tart", self.folder / "done"
+    fake.write_text(f"#!/bin/sh\necho begins > '{self.log}'\nsleep 2\ntouch '{done}'\n")
+    fake.chmod(0o755)
+    code = JOB.split("with shared.turn")[0] + "with shared.turn(1):\n  shared.tartvm.tart('clone', 'a', 'b')\n"
+    job = subprocess.Popen([sys.executable, "-c", code, str(HERE), str(shared.FOLDER)], env={**os.environ, "TART": str(fake)})
+    self.wait_for("begins")
+    job.kill()
+    job.wait()
+    with self.assertRaises(shared.Busy):
+      with shared.turn(0):
+        self.fail("the turn was free during the clone")
+    with shared.turn(1):
+      self.assertTrue(done.exists())
 
   def test_a_clone_that_cannot_be_deleted_stays_noted(self):
     self.both()
@@ -475,6 +490,11 @@ class LookTest(unittest.TestCase):
     broken = 'test "$1" = --verify && exit 1; ' + TOOLS["codesign"]
     self.assertNotEqual(self.guest({**TOOLS, "codesign": broken}).returncode, 0)
     self.assertEqual(self.guest({**TOOLS, "pgrep": "exit 1"}).returncode, 0)
+
+  def test_a_folder_that_nobody_can_read_is_no_answer(self):
+    closed = 'one="$HOME/Library/Application Support/One"; test -d "$one" || { mkdir -p "$one"; chmod %s "$one"; }; '
+    for mode, good in (("700", True), ("000", False)):
+      self.assertEqual(self.guest({**TOOLS, "defaults": closed % mode + TOOLS["defaults"]}).returncode == 0, good)
 
   def test_a_restart_changes_only_the_process(self):
     before = {"Two": {"code": ["1"], "process": ["7"]}}
