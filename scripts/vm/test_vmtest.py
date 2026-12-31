@@ -323,22 +323,21 @@ class KeepTest(unittest.TestCase):
 
   def test_open_leaves_the_questions_of_macos_to_the_person(self):
     self.shown, self.archive = ["Approval Required"], "candidate.zip"
-    # System Settings has one window: a question about a permission keeps it, but only one that is really there.
+    # System Settings has one window: a question about a permission gets it, while there is one.
     asks = tartvm.Skipped("macOS asks")
-    for reason, question in ((asks, True), (asks, False), (None, False)):
-      vm, app = mock.Mock(), mock.Mock(hosts=())
-      vm.element.side_effect = lambda bundle, role, name, question=question: question and name == "Modify Settings"
-      app.for_person.side_effect = reason
+    for permissions, question, page in (((), asks, True), (("Accessibility",), asks, False), (("Accessibility",), None, True)):
+      vm, app = mock.Mock(), mock.Mock(hosts=(), PERMISSIONS=permissions)
+      app.for_person.side_effect = question
       self.assertEqual(self.clone(vmtest.open_for_person, app, vm), 3)
-      self.assertEqual(any("LoginItems" in str(call) for call in vm.run.call_args_list), not question)
+      self.assertEqual(any("LoginItems" in str(call) for call in vm.run.call_args_list), page)
       self.assertEqual(self.order, ["install_candidate", "start_at_login", "for_person"])
       app.new_build.assert_not_called()
       vm.destroy.assert_not_called()
 
-  def test_open_reports_a_window_that_cannot_be_read(self):
+  def test_open_reports_a_page_that_does_not_come(self):
     self.shown, self.archive = ["Approval Required"], "candidate.zip"
-    vm, app = mock.Mock(), mock.Mock(hosts=())
-    vm.element.side_effect = tartvm.Failed("the connection is lost")
+    vm, app = mock.Mock(), mock.Mock(hosts=(), PERMISSIONS=())
+    vm.wait_element.side_effect = tartvm.Failed("Not seen")
     self.assertEqual(self.clone(vmtest.open_for_person, app, vm), 1)
     vm.destroy.assert_called_once()
 

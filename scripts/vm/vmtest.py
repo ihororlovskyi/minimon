@@ -162,11 +162,9 @@ def login_for_person(vm, app):
 
 
 def login_page(vm):
-  """System Settings has one window: a question about a permission that is open there keeps it."""
-  if vm.element("com.apple.systempreferences", "AXButton", "Modify Settings"):
-    return "not opened, the window shows the question about a permission"
   vm.run("open 'x-apple.systempreferences:com.apple.LoginItems-Settings.extension'")
-  return "opened"
+  vm.wait_element("com.apple.systempreferences", "AXWindow", "Login Items")
+  return "open in the window"
 
 
 def restart(vm, app):
@@ -331,7 +329,9 @@ def open_for_person(args, output, work):
     report.check("login", "Launch at Login", lambda: login_for_person(vm, app), [build])
     if archive or App.PERMISSIONS:
       report.check("question", "the question of macOS", app.for_person, [build])
-    if report.result(build) == "passed" and report.result("login") == "skipped":
+    # System Settings has one window. for_person() is skipped only when a question is open, and one about a permission is there.
+    asked = app.PERMISSIONS and report.result("question") != "passed"
+    if report.result(build) == "passed" and report.result("login") == "skipped" and not asked:
       report.check("page", "the place to approve Launch at Login", lambda: login_page(vm))
     keep = report.result(there) == "passed" and not report.counts()["failed"]
   finally:
