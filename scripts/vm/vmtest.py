@@ -56,6 +56,20 @@ def identity(info):
   return f"v{info['CFBundleShortVersionString']}{rc}", info.get("AppCommit", "unknown")
 
 
+def extract(archive, work):
+  """The Info.plist of the app in a ZIP. All of the ZIP goes into /Applications, so it holds the app and nothing else."""
+  subprocess.run(["ditto", "-x", "-k", str(archive), str(work / "unpacked")], check=True)
+  plist = work / "unpacked" / (App.name + ".app") / "Contents/Info.plist"
+  if not plist.exists():
+    raise Refused(f"the candidate holds no {App.name}.app")
+  if more := sorted(path.name for path in (work / "unpacked").iterdir() if path.name != App.name + ".app"):
+    raise Refused(f"the candidate holds more than {App.name}.app: {', '.join(more)}")
+  info = plistlib.loads(plist.read_bytes())
+  if info["CFBundleIdentifier"] != App.bundle:
+    raise Refused(f"the candidate is {info['CFBundleIdentifier']}, not {App.bundle}")
+  return info
+
+
 def unpack(candidate, work):
   """The candidate as a ZIP and its Info.plist."""
   path = Path(candidate)
@@ -66,17 +80,7 @@ def unpack(candidate, work):
     subprocess.run(["ditto", "--norsrc", "-c", "-k", "--keepParent", str(path), str(archive)], check=True)
   else:
     raise Refused(f"{candidate} is no .app and no ZIP. Build the candidate with the script of the app first.")
-  subprocess.run(["ditto", "-x", "-k", str(archive), str(work / "unpacked")], check=True)
-  plist = work / "unpacked" / (App.name + ".app") / "Contents/Info.plist"
-  if not plist.exists():
-    raise Refused(f"{candidate} holds no {App.name}.app")
-  # All of it goes into /Applications.
-  if more := sorted(path.name for path in (work / "unpacked").iterdir() if path.name != App.name + ".app"):
-    raise Refused(f"{candidate} holds more than {App.name}.app: {', '.join(more)}")
-  info = plistlib.loads(plist.read_bytes())
-  if info["CFBundleIdentifier"] != App.bundle:
-    raise Refused(f"{candidate} is {info['CFBundleIdentifier']}, not {App.bundle}")
-  return archive, info
+  return archive, extract(archive, work)
 
 
 def app_info(vm, app):
