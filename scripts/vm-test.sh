@@ -1,6 +1,6 @@
 #!/bin/sh
 # Tests the app in a disposable macOS VM with the shared runner of macOS Hub:
-#   scripts/vm-test.sh setup | doctor | run [--candidate PATH] | open [--candidate PATH]
+#   scripts/vm-test.sh setup | doctor | run [--candidate PATH] | functional [--candidate PATH] | open [--candidate PATH]
 # MACOS_HUB names the checkout of the hub when it is in another place.
 set -e
 
