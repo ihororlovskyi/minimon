@@ -36,7 +36,7 @@ from account import OLDER, PASSWORD, USERNAME, username  # noqa: E402
 from app import App  # noqa: E402
 from functional import CODES, functional, save_verdict  # noqa: E402
 from tartvm import (Busy, Failed, GIB, MIN_FREE_DISK, Refused, Report, Skipped, VM, check_host, check_mac, fingerprint,  # noqa: E402
-                    free_disk, machines, one_at_a_time, tart, tart_path, wait_for_slot)
+                    free_disk, machines, tart, tart_path, wait_for_slot)
 
 ROOT = Path(__file__).resolve().parent.parent.parent
 READY = f"vmtest-{App.cask}-ready"
@@ -142,6 +142,17 @@ def start_at_login(vm, app):
                     "the app, then the app in System Settings, General, Login Items")
 
 
+def login_for_person(vm, app):
+  """In a window: when macOS wants an approval, the place for it is open."""
+  try:
+    start_at_login(vm, app)
+  except Skipped:
+    vm.run("open 'x-apple.systempreferences:com.apple.LoginItems-Settings.extension'", check=False)
+    raise
+  app.switch("Launch at Login", False)
+  return "macOS asks nothing; switched off again"
+
+
 def restart(vm, app):
   """A real restart with a login of the test account. The app has to come back by itself."""
   start_at_login(vm, app)
@@ -183,10 +194,10 @@ def not_in_ready():
   raise Skipped("the ready VM holds the app already. Only the clean profile tests this")
 
 
-def update(report, vm, app, archive, needs):
+def update(report, vm, app, archive, needs, authorize=None):
   report.check("update", "a new build replaces it",
                lambda: install_candidate(vm, app, archive) if archive else rebuild(vm, app), [needs])
-  report.check("authorize-update", WORKS + " after the update", app.new_build, ["update"])
+  report.check("authorize-update", WORKS + " after the update", authorize or app.new_build, ["update"])
 
 
 # Commands
@@ -282,9 +293,12 @@ def open_for_person(args, output, work):
     report.vm = vm
     (from_ready if args.profile == "ready" else first_install)(report, vm, app)
     there = "installed" if args.profile == "ready" else "install"
+    report.check("login", "Launch at Login", lambda: login_for_person(vm, app), [there])
+    # The question of macOS stays open in the window, for the build the person came for.
     if archive:
-      # Also after NOT TESTED: the person can allow the app by hand.
-      update(report, vm, app, archive, there)
+      update(report, vm, app, archive, there, app.for_person)
+    elif App.PERMISSIONS:
+      report.check("question", "the question of macOS", app.for_person, [there])
     keep = report.result(there) == "passed" and not report.counts()["failed"]
   finally:
     report.vm = None
@@ -339,12 +353,8 @@ def setup(args):
     # The download is long and makes no VM, so nobody has to wait for it.
     if not downloaded and (result := tart("pull", image)).returncode:
       raise Refused("tart pull: " + result.stderr.decode()[-1000:])
-    with one_at_a_time():
-      if template in machines():
-        raise Refused(f"A VM {template} already exists.")
-      result = tart("clone", image, template)
-    if result.returncode:
-      raise Refused("tart clone: " + result.stderr.decode()[-1000:])
+    # A clone that did not work goes again, so the next setup does not take it for the clean VM.
+    VM(image, template, ROOT).clone()
   return doctor(args)
 
 

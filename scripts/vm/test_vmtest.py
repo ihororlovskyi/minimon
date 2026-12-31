@@ -157,8 +157,9 @@ class CloneTest(unittest.TestCase):
       self.assertIn("vmtest-x may be left", errors.getvalue())
       self.assertEqual(self.destroy(vm), [])
 
-  def test_setup_makes_its_vm_under_the_lock_and_downloads_without_it(self):
-    calls, locked = [], []
+  def setup(self, code=0):
+    """Runs setup on a Mac without the image. Returns the commands of Tart and whether the lock was held."""
+    calls, locked, known = [], [], {}
 
     @contextlib.contextmanager
     def lock():
@@ -168,12 +169,29 @@ class CloneTest(unittest.TestCase):
 
     def tart(command, *_, **__):
       calls.append((command, bool(locked)))
+      if command == "clone":
+        known["base"] = {}
+        return mock.Mock(returncode=code, stderr=b"no")
+      if command == "delete":
+        known.clear()
       return mock.Mock(returncode=0)
 
-    with mock.patch.multiple(vmtest, machines=mock.Mock(return_value={}), one_at_a_time=lock, tart=tart, doctor=mock.DEFAULT,
-                             free_disk=mock.Mock(return_value=vmtest.DOWNLOAD_DISK)), contextlib.redirect_stdout(io.StringIO()):
-      vmtest.setup(mock.Mock(template="base", download=True))
-    self.assertEqual(calls, [("pull", False), ("clone", True)])
+    machines = mock.Mock(side_effect=lambda *_: dict(known))
+    with mock.patch.multiple(vmtest, machines=machines, tart=tart, doctor=mock.DEFAULT,
+                             free_disk=mock.Mock(return_value=vmtest.DOWNLOAD_DISK)), \
+         mock.patch.multiple(tartvm, machines=machines, one_at_a_time=lock, tart=tart), contextlib.redirect_stdout(io.StringIO()):
+      try:
+        vmtest.setup(mock.Mock(template="base", download=True))
+      except tartvm.Refused:
+        calls.append("refused")
+    return calls, known
+
+  def test_setup_makes_its_vm_under_the_lock_and_downloads_without_it(self):
+    self.assertEqual(self.setup(), ([("pull", False), ("clone", True)], {"base": {}}))
+
+  def test_setup_leaves_no_half_made_vm(self):
+    calls, known = self.setup(1)
+    self.assertEqual((calls[-2:], known), ([("delete", True), "refused"], {}))
 
   def test_a_stop_that_hangs_ends_the_process_and_deletes(self):
     vm = tartvm.VM("base", "vmtest-x", "/tmp")
@@ -276,12 +294,14 @@ class RulesTest(unittest.TestCase):
 
 class KeepTest(unittest.TestCase):
   """Which VMs stay after `open` and `prepare`."""
+  shown, archive = [], None
 
   def clone(self, command, app, vm, profile="clean"):
     with tempfile.TemporaryDirectory() as folder, contextlib.redirect_stdout(io.StringIO()):
       report = tartvm.Report(folder, {})
-      with mock.patch.object(vmtest, "start", return_value=(vm, app, report, None, "base")), \
-           mock.patch.object(vmtest, "machines", return_value={}), \
+      vm.elements.return_value = [{"label": text} for text in self.shown]
+      with mock.patch.object(vmtest, "start", return_value=(vm, app, report, self.archive, "base")), \
+           mock.patch.object(vmtest, "machines", return_value={}), mock.patch.object(vmtest, "install_candidate"), \
            mock.patch.object(vmtest, "install_release"), mock.patch.object(vmtest, "open_past_gatekeeper"):
         return command(mock.Mock(profile=profile), folder, None)
 
@@ -289,6 +309,16 @@ class KeepTest(unittest.TestCase):
     vm, app = mock.Mock(), mock.Mock(hosts=())
     app.authorize.side_effect = tartvm.Skipped("macOS asks for a password")
     self.assertEqual(self.clone(vmtest.open_for_person, app, vm), 3)
+    vm.destroy.assert_not_called()
+
+  def test_open_leaves_the_questions_of_macos_to_the_person(self):
+    self.shown, self.archive = ["Approval Required"], "candidate.zip"
+    vm, app = mock.Mock(), mock.Mock(hosts=())
+    app.for_person.side_effect = tartvm.Skipped("macOS asks")
+    self.assertEqual(self.clone(vmtest.open_for_person, app, vm), 3)
+    self.assertIn("LoginItems", vm.run.call_args.args[0])
+    app.for_person.assert_called_once()
+    app.new_build.assert_not_called()
     vm.destroy.assert_not_called()
 
   def test_open_of_the_ready_vm_stays(self):

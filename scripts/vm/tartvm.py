@@ -111,12 +111,13 @@ def check_mac(template):
     raise Refused(f"No VM {template}. Make it once: scripts/vm-test.sh setup --download")
   if known[template]["State"] != "stopped":
     raise Refused(f"{template} is {known[template]['State']}. Stop it yourself: a test never does.")
+  if free_disk() < MIN_FREE_DISK:
+    raise Refused(f"{free_disk() / GIB:.1f} GiB free on disk, {MIN_FREE_DISK / GIB:.0f} needed.")
+  # Before the memory: what the two VMs hold is free again when one of them ends.
   names = [name for name, item in known.items() if item["State"] == "running"]
   if len(names) >= 2:
     raise Busy(f"{' and '.join(names)} already run, and macOS allows two VMs. Ask their owner, or wait with --wait MINUTES: "
-                  "a test never stops them.")
-  if free_disk() < MIN_FREE_DISK:
-    raise Refused(f"{free_disk() / GIB:.1f} GiB free on disk, {MIN_FREE_DISK / GIB:.0f} needed.")
+               "a test never stops them.")
   config = json.loads(tart("get", template, "--format", "json", timeout=60).stdout)
   total = int(subprocess.check_output(["sysctl", "-n", "hw.memsize"]))
   percent = int(subprocess.check_output(["memory_pressure", "-Q"]).decode().rsplit(":", 1)[1].strip(" %\n"))
@@ -144,7 +145,7 @@ class VM:
 
   # Life of the clone
 
-  def start(self):
+  def clone(self):
     with one_at_a_time():
       if self.name in machines():
         raise Refused(f"A VM {self.name} already exists.")
@@ -163,6 +164,9 @@ class VM:
           # Never try again without the lock: a moment later the name could belong to somebody else.
           self.created = False
         raise
+
+  def start(self):
+    self.clone()
     options = ["--no-clipboard", "--no-audio"] + ([] if self.window else ["--no-graphics"])
     self.launch(options)
     try:

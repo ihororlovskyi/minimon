@@ -65,7 +65,7 @@ class App:
       self.status() if "CPU" in self.status() and "%" in self.status() else None))
 
   # Nothing to give again: neither after an update nor after a restart.
-  new_build = confirm = authorize
+  new_build = for_person = confirm = authorize
 
   def settings(self):
     self.open()
