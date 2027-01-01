@@ -234,16 +234,23 @@ def copy(source, name):
   making = f"{name}-{secrets.token_hex(8)}"
   owner = {**(read("owner.json") or {}), "making": making}
   write("owner.json", owner)
-  VM(source, making, FOLDER).clone()
-  write("owner.json", {**owner, name: mark(making)})
+  # Whatever a failure leaves here is noted, and the next job deletes it.
+  result = tart("clone", source, making, timeout=600)
+  if result.returncode:
+    raise Refused(f"tart clone {source} {making}: {result.stderr.decode()}")
+  owner[name] = mark(making)
+  write("owner.json", owner)
   result = tart("rename", making, name, timeout=120)
   if result.returncode or not own(name, machines()):
     raise Refused(f"tart rename {making} {name}: {result.stderr.decode()}")
+  del owner["making"]
+  write("owner.json", owner)
 
 
 def clear():
-  """Deletes the clone of a job that died before it got its name."""
-  making = (read("owner.json") or {}).get("making")
+  """Deletes the clone of a job that died before it got its name. The name was noted before the clone and nobody can guess it."""
+  owner = read("owner.json") or {}
+  making = owner.pop("making", None)
   known = machines()
   if making in known:
     if known[making]["State"] != "stopped":
@@ -252,6 +259,8 @@ def clear():
     if result.returncode:
       # Its name stays noted, and nothing new is made before it is gone.
       raise Refused(f"tart delete {making}: {result.stderr.decode()}")
+  if making:
+    write("owner.json", owner)
 
 
 def delete(name):
@@ -315,6 +324,7 @@ class SharedVM(VM):
 
   def __init__(self, output, window=False):
     super().__init__(CLEAN, NAME, output, window)
+    self.name = NAME
 
   def clone(self):
     if not own(NAME, machines()):
@@ -403,6 +413,8 @@ def all_shown(vm, apps):
 
 def unchanged(vm, apps, before, restarted=False):
   """The others are as they were. A restart of macOS gives them another process, and nothing else."""
+  if not apps:
+    raise Skipped("no other app is in the VM, so nothing shows that they live together")
   after = look(vm, apps)
   changed = [f"{name}: {part}" for name in apps for part, value in after[name].items()
              if (not value if restarted and part == "process" else value != before[name][part])]
@@ -427,8 +439,9 @@ def begin(args, output, window=False):
   return vm, App(vm), Report(output, facts)
 
 
-def end(report, output):
-  code = vmtest.finish(report, output, ("login", "others-before", "update", "authorize", "icons", "smoke", "others"))
+def end(report, output, candidate):
+  steps = ("login", "others-before", "update", "authorize", "icons", "smoke", "others")
+  code = vmtest.finish(report, output, (*steps, "restart", "others-restart") if candidate else steps)
   result = next(word for word, number in CODES.items() if number == code)
   rows = [{"function": item["title"], "result": item["result"], "checks": [item["id"]]} for item in report.items]
   print(save_verdict(output, "Smoke", App, result, code, rows, report.facts))
@@ -512,13 +525,18 @@ def smoke(args, output, work):
         report.check("icons", "every icon is in the menu bar", lambda: all_shown(vm, members), ["login"])
         report.check("smoke", "the app does its work beside the others", app.smoke, ["authorize"])
         report.check("others", "the other apps stay as they were", lambda: unchanged(vm, others, before), ["others-before"])
+        if archive:
+          # The first start of macOS was the one of the version before it.
+          report.check("restart", "the candidate starts at login", lambda: vmtest.restart(vm, app) and all_run(vm, members), ["update"])
+          report.check("others-restart", "the other apps stay as they were after the restart",
+                       lambda: unchanged(vm, others, before, True), ["others-before", "restart"])
     finally:
       report.vm = None
       vm.close()
     # Otherwise state.json stays, and the next job makes the VM again.
     if not archive and report.counts()["passed"] == len(report.items):
       forget("state.json")
-  return end(report, output)
+  return end(report, output, archive)
 
 
 def remove(args, *_):

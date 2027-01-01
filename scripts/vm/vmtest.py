@@ -251,12 +251,9 @@ def disposable(vm, report, template):
     yield
   finally:
     report.vm = None
-    try:
-      vm.destroy()
-    except (Failed, subprocess.TimeoutExpired, OSError) as reason:
-      print(f"The clone {vm.name} may be left: {reason}", file=sys.stderr)
+    vm.tidy()
     report.facts["template unchanged"] = fingerprint(template) == original
-    report.facts["test clone deleted"] = vm.name not in machines()
+    report.facts["test clone deleted"] = not vm.created
 
 
 def note_version(report, vm, app):
@@ -347,6 +344,7 @@ def open_for_person(args, output, work):
 def shut_down(vm, app):
   app.quit()
   vm.shut_down()
+  vm.keep(READY)
 
 
 def prepare(args, output, work):
@@ -387,8 +385,15 @@ def setup(args):
     # The download is long and makes no VM, so nobody has to wait for it.
     if not downloaded and (result := tart("pull", image)).returncode:
       raise Refused("tart pull: " + result.stderr.decode()[-1000:])
-    # A clone that did not work goes again, so the next setup does not take it for the clean VM.
-    VM(image, template, ROOT).clone()
+    vm = VM(image, template, ROOT)
+    try:
+      vm.clone()
+      vm.keep(template)
+    except Failed as reason:
+      raise Refused(str(reason))
+    finally:
+      # Nothing to do after keep().
+      vm.tidy()
   return doctor(args)
 
 
