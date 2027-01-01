@@ -3,11 +3,10 @@
 The template is only ever cloned. A test runs in a clone with a name of its own, and only that clone is
 deleted. Nothing of the host is shared with the guest: no folders, no clipboard, no sound.
 """
-from contextlib import contextmanager
-import fcntl
 import json
 import os
 from pathlib import Path
+import secrets
 import shutil
 import signal
 import subprocess
@@ -19,8 +18,6 @@ from account import Refused, username
 
 HERE = Path(__file__).resolve().parent
 GUEST_DIR = "/Users/Shared/vm-test"
-# The same file for every app whose tests are made like these.
-LOCK = Path.home() / "Library/Caches/vmtest/clone.lock"
 GIB = 1024 ** 3
 MIN_FREE_DISK = 10 * GIB
 STOP_FREE_DISK = 5 * GIB
@@ -66,7 +63,13 @@ def machines(source="local"):
   result = tart("list", "--source", source, "--format", "json", timeout=60)
   if result.returncode:
     raise Refused("tart list: " + result.stderr.decode())
-  return {item["Name"]: item for item in json.loads(result.stdout)}
+  try:
+    found = json.loads(result.stdout)
+    if not isinstance(found, list):
+      raise TypeError("another kind of JSON")
+    return {item["Name"]: item for item in found}
+  except (ValueError, KeyError, TypeError) as error:
+    raise Refused(f"tart list gave no list of VMs: {error}")
 
 
 def disk_image(name):
@@ -132,42 +135,34 @@ def check_mac(template):
           "vm_memory_gib": config["Memory"] / 1024, "vm_cpu": config["CPU"], "template": template}
 
 
-@contextmanager
-def one_at_a_time():
-  """Two tests of one user never look for a free name and make a clone at the same moment."""
-  LOCK.parent.mkdir(parents=True, exist_ok=True)
-  with open(LOCK, "w") as lock:
-    fcntl.flock(lock, fcntl.LOCK_EX)
-    yield
-
-
 class VM:
+  """A clone of a template. Nobody can guess its name, so the name alone proves that the VM is of this object."""
+
   def __init__(self, template, name, output, window=False):
-    self.template, self.name, self.output, self.window = template, name, Path(output), window
+    self.template, self.name, self.output, self.window = template, f"{name}-{secrets.token_hex(8)}", Path(output), window
     self.process = None
+    # Whether there may be something to delete.
     self.created = False
 
   # Life of the clone
 
   def clone(self):
-    with one_at_a_time():
-      if self.name in machines():
-        raise Refused(f"A VM {self.name} already exists.")
-      # Set before: a clone that was interrupted has to go too. The lock says that nobody else makes this name now.
-      self.created = True
-      try:
-        result = tart("clone", self.template, self.name, timeout=600)
-        if result.returncode:
-          raise Refused("tart clone: " + result.stderr.decode())
-      except BaseException:
-        try:
-          self.destroy()
-        except (Failed, Refused, subprocess.TimeoutExpired, OSError) as reason:
-          print(f"The clone {self.name} may be left: {reason}", file=sys.stderr)
-        finally:
-          # Never try again without the lock: a moment later the name could belong to somebody else.
-          self.created = False
-        raise
+    # Set before: a clone that was interrupted has to go too.
+    self.created = True
+    try:
+      result = tart("clone", self.template, self.name, timeout=600)
+      if result.returncode:
+        raise Refused("tart clone: " + result.stderr.decode())
+    except BaseException:
+      self.tidy()
+      raise
+
+  def keep(self, name):
+    """The stopped clone is good: it gets the name it is known by, and nobody deletes it any more. Tart never takes a name that exists."""
+    result = tart("rename", self.name, name, timeout=120)
+    if result.returncode:
+      raise Failed(f"tart rename {self.name} {name}: {result.stderr.decode()}")
+    self.name, self.created = name, False
 
   def start(self):
     self.clone()
@@ -264,6 +259,13 @@ class VM:
     finally:
       for name, handler in handlers.items():
         signal.signal(name, handler)
+
+  def tidy(self):
+    """destroy() for a place where an error must not hide another one or the report. What may be left is named."""
+    try:
+      self.destroy()
+    except (Failed, Refused, subprocess.TimeoutExpired, OSError) as reason:
+      print(f"The clone {self.name} may be left: {reason}", file=sys.stderr)
 
   # Work inside the guest
 
