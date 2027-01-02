@@ -347,12 +347,13 @@ def open_for_person(args, output, work):
   with shared.session(args.wait, output, facts, window=True, hold=True) as (vm, report):
     app = App(vm)
     keep(report, vm, archive)
-    update = archive if App.asks_after_update else None
-    there = first_start(report, vm, app, None if update else archive)
-    if update:
+    there = first_start(report, vm, app, None if App.asks_after_update else archive)
+    if App.asks_after_update:
       report.check("authorize", WORKS, app.authorize, [there])
-      there = "update"
-      report.check(there, "a new build replaces it", lambda: install_candidate(vm, app, update), ["authorize"])
+      there = "authorize"
+      if archive:
+        there = "update"
+        report.check(there, "a new build replaces it", lambda: install_candidate(vm, app, archive), ["authorize"])
     report.check("login", "Launch at Login", lambda: login_for_person(vm, app), [there])
     report.check("question", "the question of macOS", app.for_person, [there])
     # System Settings has one window. for_person() is skipped only when a question is open, and one about a permission is there.

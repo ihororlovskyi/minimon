@@ -326,6 +326,11 @@ class WindowTest(Jobs):
     code, _, order = self.job(vmtest.open_for_person, app)
     self.assertEqual((code, order), (0, ["remove_previous", "install_release", "open_past_gatekeeper", "install_candidate"]))
     app.authorize.assert_called_once()
+    # Without a candidate there is no update, and the app needs its keys all the same.
+    self.archive, app = None, self.app()
+    code, _, order = self.job(vmtest.open_for_person, app)
+    self.assertEqual((code, order), (0, ["remove_previous", "install_release", "open_past_gatekeeper"]))
+    app.authorize.assert_called_once()
 
   def test_open_leaves_the_questions_of_macos_to_the_person(self):
     self.shown, self.archive = ["Approval Required"], "candidate.zip"

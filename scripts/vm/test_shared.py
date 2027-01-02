@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import plistlib
+import shutil
 import signal
 import subprocess
 import sys
@@ -240,6 +241,14 @@ class RecoverTest(Machines):
     self.commands.clear()
     shared.recover()
     self.assertEqual(self.commands, [])
+
+  def test_the_app_of_a_dead_job_of_the_first_form_is_known(self):
+    self.kept()
+    both = {**MEMBERS, "Three": {"bundle": "three"}}
+    shared.write("state.json", {"app": "Three", "job": DEAD, "saving": both})
+    shared.recover()
+    self.assertEqual(shared.read("members.json"), both)
+    self.assertIsNone(shared.read("state.json"))
 
   def test_setup_makes_the_vm_once(self):
     self.make("base")
@@ -490,6 +499,16 @@ class SessionTest(Machines):
     self.vm.put_back.assert_called_once()
     self.assertEqual((report.result("job"), report.result("stays")), ("failed", "passed"))
 
+  def test_a_full_disk_does_not_keep_the_version_away(self):
+    def body(vm, _):
+      vm.tested, vm.put_back = "v0.0.9, commit abc, code c0de", mock.Mock()
+      self.vm = vm
+    found = iter([None, "v0.0.9, commit abc, code c0de"])
+    with mock.patch.object(shared, "there", lambda _: next(found)), mock.patch.object(tartvm, "free_disk", lambda: 0):
+      report = self.session(body)
+    self.vm.put_back.assert_called_once()
+    self.assertEqual((report.result("stays"), report.result("others")), ("passed", "skipped"))
+
   def test_a_job_that_is_stopped_shuts_the_vm_down(self):
     with self.assertRaises(SystemExit):
       self.session(lambda *_: sys.exit(143))
@@ -567,18 +586,30 @@ class SharedVMTest(Machines):
 
 
 class LookTest(unittest.TestCase):
-  def guest(self, tools):
+  def setUp(self):
+    self.folder = Path(tempfile.mkdtemp())
+    self.addCleanup(shutil.rmtree, self.folder)
+
+  def guest(self, tools, resource="a"):
     """Runs the program of the guest with made-up tools of macOS."""
-    with tempfile.TemporaryDirectory() as folder:
+    folder = self.folder / "home"
+    folder.mkdir()
+    try:
       for name, body in tools.items():
         (Path(folder) / name).write_text(f"#!/bin/sh\n{body}\n")
         (Path(folder) / name).chmod(0o755)
       contents = Path(folder) / "One.app/Contents"
       contents.mkdir(parents=True)
       (contents / "Info.plist").write_bytes(plistlib.dumps({"CFBundleShortVersionString": "0.0.9", "AppPrerelease": "rc1"}))
+      (contents / "Resources").mkdir()
+      (contents / "Resources/a").write_text(resource)
+      (contents / "Resources/link").symlink_to("nowhere")
       apps = {"One": {**MEMBERS["One"], "path": str(contents.parent)}}
       return subprocess.run([sys.executable, "-c", shared.LOOK, json.dumps(apps)], capture_output=True, text=True,
-                            env={"PATH": f"{folder}:/usr/bin:/bin", "HOME": folder})
+                            env={"PATH": f"{folder}:/usr/bin:/bin", "HOME": str(folder)})
+    finally:
+      subprocess.run(["chmod", "-R", "u+rwx", folder], check=True)
+      shutil.rmtree(folder)
 
   def test_the_guest_gives_hashes(self):
     result = json.loads(self.guest(TOOLS).stdout)["One"]
@@ -587,6 +618,9 @@ class LookTest(unittest.TestCase):
     self.assertEqual(result["start at login"], [[["enabled", "allowed"]]])
     other = json.loads(self.guest({**TOOLS, "sudo": SUDO % ("disabled", "one")}).stdout)["One"]
     self.assertEqual([part for part in result if result[part] != other[part]], ["start at login"])
+    # The code hash does not know of it, and a seal that was broken before stays broken.
+    other = json.loads(self.guest(TOOLS, resource="b").stdout)["One"]
+    self.assertEqual([part for part in result if result[part] != other[part]], ["files"])
 
   def test_a_tool_that_does_not_work_is_no_answer(self):
     for name in ("codesign", "defaults", "sudo"):

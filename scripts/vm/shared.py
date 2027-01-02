@@ -62,11 +62,12 @@ for name, app in json.loads(sys.argv[1]).items():
     if not isinstance(reason, FileNotFoundError):
       sys.exit(f"nobody can read {reason.filename}")
 
-  for folder in (app["bundle"], name):
-    for top, _, names in os.walk(os.path.join(home, "Application Support", folder), onerror=refused):
+  # The app itself too: its code hash stays when somebody changes a resource.
+  for folder in (os.path.join(home, "Application Support", app["bundle"]), os.path.join(home, "Application Support", name), app["path"]):
+    for top, _, names in os.walk(folder, onerror=refused):
       for item in names:
         path = os.path.join(top, item)
-        files[path] = digest(open(path, "rb").read())
+        files[path] = os.readlink(path) if os.path.islink(path) else digest(open(path, "rb").read())
   question = "select service, auth_value, hex(csreq) from access where client = '" + app["bundle"] + "' order by 1"
   allowed = [run("sudo", "-n", "sqlite3", "-readonly", top + "/Application Support/com.apple.TCC/TCC.db", question).decode()
              for top in ("/Library", home)]
@@ -284,6 +285,9 @@ def recover():
         raise Refused(f"{NAME} does not stop")
       time.sleep(1)
   if state:
+    if "saving" in state:
+      # A job of the first form died when its app was in the VM already.
+      write("members.json", state["saving"])
     forget("state.json")
 
 
@@ -511,7 +515,7 @@ def session(wait, output, facts, window=False, hold=False, seconds=LIMIT):
           report.check("job", "the job comes to its end", lambda: failed(broken))
       # Also after a job that took too long.
       with limited(report, RETURN):
-        report.check("stays", "the tested version stays in the VM", lambda: stays(report, vm))
+        report.check("stays", "the tested version stays in the VM", lambda: stays(report, vm), always=True)
         report.check("others", "the other apps stay as they were", lambda: unchanged(vm, others, before), ["others-before"])
       if hold and not report.counts()["failed"] and report.result("stays") == "passed":
         report.vm, put_back = None, vm.put_back
@@ -521,8 +525,9 @@ def session(wait, output, facts, window=False, hold=False, seconds=LIMIT):
         vm = SharedVM(output)
         vm.tested, vm.put_back = facts["stays in the VM"], put_back
         with limited(report, RETURN):
-          report.check("window", "the VM starts once more after the window was closed", lambda: start_again(vm, others))
-          report.check("stays-window", "the tested version is still there", lambda: stays(report, vm), ["window"])
+          report.check("window", "the VM starts once more after the window was closed", lambda: start_again(vm, others),
+                       always=True)
+          report.check("stays-window", "the tested version is still there", lambda: stays(report, vm), ["window"], always=True)
           report.check("others-window", "the other apps stay as they were while a person worked",
                        lambda: unchanged(vm, others, before), ["window", "others-before"])
     finally:

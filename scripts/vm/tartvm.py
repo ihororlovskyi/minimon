@@ -351,15 +351,16 @@ class Report:
   def result(self, name):
     return next((item["result"] for item in self.items if item["id"] == name), None)
 
-  def check(self, name, title, body, needs=()):
-    """Runs one check. A check whose ground did not pass is skipped, never passed."""
+  def check(self, name, title, body, needs=(), always=False):
+    """Runs one check. A check whose ground did not pass is skipped, never passed. What brings the VM back to order runs always,
+    also when the disk is nearly full."""
     started = time.monotonic()
     item = {"id": name, "title": title, "result": "passed", "detail": ""}
     missing = [need for need in needs if self.result(need) != "passed"]
     try:
       if missing:
         raise Skipped("not checked: " + ", ".join(missing) + " did not pass")
-      if free_disk() < STOP_FREE_DISK:
+      if not always and free_disk() < STOP_FREE_DISK:
         raise Skipped("not checked: less than 5 GiB left on the disk of the host")
       item["detail"] = str(body() or "")
       if self.vm:
