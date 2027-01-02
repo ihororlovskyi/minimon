@@ -270,6 +270,7 @@ class Jobs(unittest.TestCase):
     """Returns the exit code, the report and what was done, in its order. `changes` are functions of vmtest."""
     vm, order, self.options = vm or mock.Mock(), [], None
     vm.elements.return_value = [{"label": text} for text in self.shown]
+    vm.put_back.side_effect = lambda _: order.append("put_back")
     with tempfile.TemporaryDirectory() as folder, contextlib.redirect_stdout(io.StringIO()):
       report = tartvm.Report(folder, {})
 
@@ -363,15 +364,19 @@ class WindowTest(Jobs):
 
 
 class ReleaseTest(unittest.TestCase):
-  def test_the_release_that_was_tested_is_the_one_that_stays(self):
-    for found, result in (("v1, commit a, code b", "passed"), (None, "failed")):
-      vm = mock.Mock(tested=None)
-      with tempfile.TemporaryDirectory() as folder, contextlib.redirect_stdout(io.StringIO()), \
-           mock.patch.object(vmtest, "install_release", return_value="installed"), mock.patch.object(vmtest, "ground", lambda: ()), \
-           mock.patch.object(vmtest.shared, "there", lambda _: found):
-        report = tartvm.Report(folder, {})
-        vmtest.install(report, vm, mock.Mock())
-      self.assertEqual((report.result("install"), vm.tested), (result, found))
+  def test_the_release_that_was_tested_comes_back(self):
+    """Not the one that Homebrew has by then."""
+    vm = mock.Mock(tested=None, put_back=None)
+    vm.run.return_value.stdout = b"archive"
+    with tempfile.TemporaryDirectory() as folder, contextlib.redirect_stdout(io.StringIO()), \
+         mock.patch.object(vmtest, "install_release", return_value="installed"), mock.patch.object(vmtest, "ground", lambda: ()), \
+         mock.patch.object(vmtest, "keep") as keep:
+      report = tartvm.Report(folder, {})
+      vmtest.install(report, vm, mock.Mock(path="/Applications/X.app"))
+      self.assertEqual((report.result("install"), keep.call_args.args[2].read_bytes()), ("passed", b"archive"))
+      vm.tested = "the candidate"
+      vmtest.install(report, vm, mock.Mock())
+      keep.assert_called_once()
 
 
 class PreviousTest(unittest.TestCase):
@@ -452,15 +457,15 @@ class RunTest(Jobs):
   def test_the_earlier_version_goes_first_and_the_tested_one_comes_back(self):
     self.run_with()
     self.assertEqual(self.order, ["remove_previous", "install_release", "open_past_gatekeeper", "rebuild", "restart", "uninstall",
-                                  "install_release", "open_past_gatekeeper"])
+                                  "put_back"])
     self.archive = "candidate.zip"
     self.run_with()
     self.assertEqual(self.order, ["remove_previous", "install_release", "open_past_gatekeeper", "install_candidate", "restart",
-                                  "uninstall", "install_candidate"])
+                                  "uninstall", "put_back"])
 
   def test_it_comes_back_also_after_a_failed_uninstall(self):
     code, _ = self.run_with(uninstall=tartvm.Failed("brew"))
-    self.assertEqual((code, self.order[-2:]), (1, ["install_release", "open_past_gatekeeper"]))
+    self.assertEqual((code, self.order[-2:]), (1, ["uninstall", "put_back"]))
 
   def test_the_version_that_has_to_stay_is_the_one_of_the_archive(self):
     with tempfile.TemporaryDirectory() as folder:

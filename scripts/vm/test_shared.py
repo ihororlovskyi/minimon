@@ -1,5 +1,6 @@
 """Checks of the queue of the shared VM. They need no VM: python3 scripts/vm/test_shared.py"""
 import contextlib
+import fcntl
 import io
 import json
 import os
@@ -242,18 +243,22 @@ class RecoverTest(Machines):
     shared.recover()
     self.assertEqual(self.commands, [])
 
-  def test_a_vm_with_sound_that_nobody_noted_is_stopped(self):
-    """It is an app of its own, and its job died before it noted the process."""
-    self.kept("running")
-    found = self.running()
-    with mock.patch.object(shared, "opened", lambda: found):
-      self.assertEqual(shared.unnoted(time.time()), found)
-      # Somebody started this one by hand, long after the job or before it.
-      self.assertIsNone(shared.unnoted(time.time() - 3600))
-      self.assertIsNone(shared.unnoted(time.time() + 3600))
-      shared.write("state.json", {"app": "One", "job": DEAD, "started": time.time()})
-      shared.recover()
-    self.assertEqual(self.commands, [("stop", shared.NAME)])
+  def test_an_app_of_its_own_is_noted_while_the_turn_lasts(self):
+    """Tart with sound is no child of the job. Its process is noted by a helper that outlives the job and holds the turn."""
+    name, note = f"vm-{os.getpid()}", self.folder / "vm.json"
+    with open(self.folder / "lock", "w") as lock:
+      fcntl.flock(lock, fcntl.LOCK_EX)
+      helper = subprocess.Popen(["/bin/sh", "-c", shared.FIND, "sh", name, str(note)], pass_fds=[lock.fileno()])
+      self.addCleanup(lambda: helper.poll() is None and (helper.kill(), helper.wait()))
+    with open(self.folder / "lock", "w") as lock:
+      with self.assertRaises(BlockingIOError):
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+      started = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)", "/x/tart", "run", "--option", name])
+      self.addCleanup(lambda: (started.kill(), started.wait()))
+      self.assertEqual(helper.wait(timeout=20), 0)
+      noted = json.loads(note.read_text())
+      self.assertEqual((noted["pid"], shared.alive(noted)), (started.pid, True))
+      fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
 
   def test_the_app_of_a_dead_job_of_the_first_form_is_known(self):
     self.kept()

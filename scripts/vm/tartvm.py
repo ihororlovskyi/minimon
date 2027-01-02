@@ -170,8 +170,8 @@ class VM:
     if self.run("id -un").text != username():
       raise Refused(f"the guest is logged in as another user than TART_USERNAME of .env/.env, or {self.name} is made from another image")
 
-  # What a subclass puts before the command of Tart.
-  starter = ()
+  # What a subclass puts before the command of Tart, and whether macOS starts Tart as an app of its own instead.
+  starter, by_macos = (), False
 
   def launch(self, options):
     log = open(self.output / "tart.log", "ab")

@@ -36,7 +36,7 @@ from account import OLDER, PASSWORD, USERNAME, username  # noqa: E402
 from app import App  # noqa: E402
 from functional import CODES, functional, save_verdict  # noqa: E402
 import shared  # noqa: E402
-from tartvm import (Busy, Failed, GIB, MIN_FREE_DISK, Refused, Skipped, VM, check_mac, free_disk, machines, tart,  # noqa: E402
+from tartvm import (Busy, Failed, GIB, GUEST_DIR, MIN_FREE_DISK, Refused, Skipped, VM, check_mac, free_disk, machines, tart,  # noqa: E402
                     tart_path)
 
 ROOT = Path(__file__).resolve().parent.parent.parent
@@ -232,9 +232,9 @@ def install(report, vm, app, archive=None):
   """The released app the way a user gets it, or a candidate."""
   def release():
     text = install_release(vm, app)
-    # Without a candidate this is the tested version. Homebrew can have a newer one when it is installed again.
     if not vm.tested:
-      vm.tested = shared.there(vm) or shared.failed("macOS does not take the released app for whole")
+      # Without a candidate this is the tested version. Homebrew can have a newer one when it has to come back.
+      keep(report, vm, copy_out(vm, app, report.output / "released.zip"))
     return text
 
   title, body = "released version from Homebrew", release
@@ -254,14 +254,18 @@ def previous(report, vm, app):
     report.check("hosts", "no way to the real service", lambda: block_hosts(vm, App.hosts))
 
 
+def copy_out(vm, app, archive):
+  """The installed app as an archive of the same form as a candidate."""
+  path = f"{GUEST_DIR}/released.zip"
+  vm.run(f"rm -f {path} && ditto --norsrc -c -k --keepParent '{app.path}' {path}", timeout=120)
+  archive.write_bytes(vm.run(f"cat {path}", timeout=300).stdout)
+  return archive
+
+
 def put_back(vm, app, archive):
   """After the uninstall the tested version comes back, because it stays in the VM."""
-  if archive:
-    text = install_candidate(vm, app, archive)
-    app.open()
-    return text
-  text = install_release(vm, app)
-  open_past_gatekeeper(vm, app)
+  text = install_candidate(vm, app, archive)
+  app.open()
   return text
 
 
@@ -269,20 +273,22 @@ def put_back(vm, app, archive):
 
 
 def keep(report, vm, archive):
-  """What has to be in the VM at the end, also after a job that was cut short."""
+  """What has to be in the VM at the end, also after a job that was cut short. Without a candidate `install` does this."""
+  if not archive:
+    return
+
   def back(vm):
     if missed := [need for need in ground() if report.result(need) != "passed"]:
       raise Failed("nothing was installed: " + ", ".join(missed) + " did not pass")
     return put_back(vm, App(vm), archive)
 
+  with tempfile.TemporaryDirectory() as folder:
+    info = extract(archive, Path(folder))
+    signed = subprocess.run(["codesign", "-dvvv", f"{folder}/unpacked/{App.name}.app"], capture_output=True, text=True).stderr
+  if not (code := re.search("^CDHash=(.+)$", signed, re.M)):
+    raise Refused(f"the candidate has no signature: {signed.strip()}")
+  vm.tested = "{}, commit {}, code {}".format(*identity(info), code[1])
   vm.put_back = back
-  if archive:
-    with tempfile.TemporaryDirectory() as folder:
-      info = extract(archive, Path(folder))
-      signed = subprocess.run(["codesign", "-dvvv", f"{folder}/unpacked/{App.name}.app"], capture_output=True, text=True).stderr
-    if not (code := re.search("^CDHash=(.+)$", signed, re.M)):
-      raise Refused(f"the candidate has no signature: {signed.strip()}")
-    vm.tested = "{}, commit {}, code {}".format(*identity(info), code[1])
 
 
 def take(args, work):
@@ -337,7 +343,8 @@ def run(args, output, work):
     report.check("restart", "restart of macOS and login", lambda: restart(vm, app), ["update"])
     report.check("authorize-restart", WORKS + " after the restart", app.confirm, ["restart", "authorize-update"])
     report.check("uninstall", "uninstall with Homebrew", lambda: uninstall(vm, app), ["install"])
-    report.check("again", "the tested version is installed again", lambda: put_back(vm, app, archive), ground())
+    report.check("again", "the tested version is installed again",
+                 lambda: vm.put_back(vm) if vm.put_back else shared.failed("no version was tested"), ground())
   code = finish(report, output, STEPS)
   result = next(word for word, number in CODES.items() if number == code)
   rows = [{"function": item["title"], "result": item["result"], "checks": [item["id"]]} for item in report.items]

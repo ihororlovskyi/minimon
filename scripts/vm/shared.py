@@ -105,6 +105,19 @@ shift 2
 exec "$@"'''
 
 
+# The same for a VM that macOS starts as an app of its own: this waits for its process. It holds the turn until then too.
+FIND = '''for i in $(seq 90); do
+  pid=$(pgrep -f "/tart run .*$1\\$")
+  case $pid in
+    ""|*[!0-9]*) sleep 1 ;;
+    *) printf '{"pid": %s, "born": "%s"}' "$pid" "$(LC_ALL=C ps -o lstart= -p "$pid")" > "$2.new"
+       mv "$2.new" "$2"
+       exit 0 ;;
+  esac
+done
+exit 1'''
+
+
 class OverTime(BaseException):
   """The job took too long. No check may take this for its own failure and go on."""
 
@@ -267,28 +280,11 @@ def clear():
     write("vm-owner.json", known_as)
 
 
-def opened():
-  """The process of Tart with the VM, when there is one. A VM with sound is started as an app of its own, so it notes nothing."""
-  found = subprocess.run(["pgrep", "-f", f"/tart run .*{NAME}$"], capture_output=True, text=True).stdout.split()
-  return process(int(found[0])) if len(found) == 1 else None
-
-
-def unnoted(started):
-  """What a job started that died before it noted the process: the one that began within a minute after the job said so."""
-  while not (vm := opened()) and time.time() - started < 20:
-    time.sleep(1)
-  if vm and vm["born"] and -1 <= time.mktime(time.strptime(vm["born"])) - started <= 60:
-    return vm
-  return None
-
-
 def recover():
   """The holder of the turn stops the VM of a job that died. Nothing in the VM is put back: the next job of that app replaces it."""
   clear()
   state, known = read("state.json"), machines()
   vm = read("vm.json") if state else None
-  if state and not vm and not alive(state["job"]) and "started" in state:
-    vm = unnoted(state["started"])
   if known.get(NAME, {}).get("State") == "running" or alive(vm):
     own(known)
     command = subprocess.run(["ps", "-o", "command=", "-p", str(vm["pid"])], capture_output=True, text=True).stdout.split() if vm else []
@@ -326,13 +322,22 @@ class SharedVM(VM):
   def launch(self, options):
     # Written before the start: whoever finds the file knows that a job is at work, or died.
     forget("vm.json")
-    write("state.json", {"app": App.name, "job": process(os.getpid()), "started": time.time()})
+    write("state.json", {"app": App.name, "job": process(os.getpid())})
     self.starter = ("/bin/sh", "-c", NOTE, "sh", str(FOLDER / "vm.json"), str(tartvm.handed[0]))
     self.launched = True
-    super().launch(options)
-    if not self.process:
-      if found := opened():
-        write("vm.json", found)
+    if not self.by_macos:
+      return super().launch(options)
+    finds = subprocess.Popen(["/bin/sh", "-c", FIND, "sh", NAME, str(FOLDER / "vm.json")], stdin=subprocess.DEVNULL,
+                             start_new_session=True, pass_fds=tartvm.handed)
+    try:
+      super().launch(options)
+      if finds.wait(timeout=30):
+        raise Refused("nobody knows which process runs the VM")
+    except subprocess.TimeoutExpired:
+      raise Refused("nobody knows which process runs the VM")
+    finally:
+      finds.kill()
+      finds.wait()
 
   def pids(self):
     return {name: self.run(f"pgrep -x '{app['process']}'", check=False).stdout.decode().split() for name, app in self.others.items()}
