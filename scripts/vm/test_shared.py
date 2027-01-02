@@ -372,7 +372,7 @@ class SessionTest(Machines):
 
       def run(self, command, **_):
         answer = mock.Mock(stdout=plistlib.dumps({"CFBundleShortVersionString": "0.0.9", "AppCommit": "abc"}), returncode=0)
-        answer.text = test.whole if "codesign" in command else "14.8"
+        answer.text = test.whole if "--verify" in command else "c0de" if "codesign" in command else "14.8"
         return answer
 
       def screenshot(self, name):
@@ -401,8 +401,8 @@ class SessionTest(Machines):
     self.assertTrue(during[0]["One"]["unfinished"])
     self.assertEqual(during[0]["Two"], MEMBERS["Two"])
     one = shared.read("members.json")["One"]
-    self.assertEqual((one["version"], "unfinished" in one), ("v0.0.9, commit abc", False))
-    self.assertEqual(report.facts["stays in the VM"], "v0.0.9, commit abc")
+    self.assertEqual((one["version"], "unfinished" in one), ("v0.0.9, commit abc, code c0de", False))
+    self.assertEqual(report.facts["stays in the VM"], "v0.0.9, commit abc, code c0de")
     self.assertEqual(report.facts["apart, not tested here"], "a; b")
     self.assertEqual(report.facts["other apps in the VM"], "Two 1")
     self.assertEqual(report.counts(), {"passed": 3, "failed": 0, "skipped": 0})
@@ -418,10 +418,10 @@ class SessionTest(Machines):
 
   def test_it_comes_back_when_the_job_ended_without_it(self):
     for seconds in (shared.LIMIT, 1):
-      found = iter(["v0.0.8, commit old", "v0.0.9, commit abc"])
+      found = iter(["v0.0.8, commit old", "v0.0.9, commit abc, code c0de"])
 
       def body(vm, _):
-        vm.tested, vm.put_back = "v0.0.9, commit abc", mock.Mock()
+        vm.tested, vm.put_back = "v0.0.9, commit abc, code c0de", mock.Mock()
         self.vm = vm
         if seconds == 1:
           time.sleep(30)
@@ -481,10 +481,10 @@ class SessionTest(Machines):
 
   def test_an_error_between_the_checks_is_a_failure_and_the_version_comes_back(self):
     def body(vm, _):
-      vm.tested, vm.put_back = "v0.0.9, commit abc", mock.Mock()
+      vm.tested, vm.put_back = "v0.0.9, commit abc, code c0de", mock.Mock()
       self.vm = vm
       raise ValueError("no such setting")
-    found = iter([None, "v0.0.9, commit abc"])
+    found = iter([None, "v0.0.9, commit abc, code c0de"])
     with mock.patch.object(shared, "there", lambda _: next(found)):
       report = self.session(body)
     self.vm.put_back.assert_called_once()
@@ -500,7 +500,14 @@ class SessionTest(Machines):
   def test_a_person_keeps_the_window_only_after_a_good_job(self):
     report = self.session(window=True, hold=True)
     self.assertEqual(self.calls, ["start", "waits", "close", "start", "close"])
-    self.assertEqual(report.result("others-window"), "passed")
+    self.assertEqual([report.result(name) for name in ("window", "stays-window", "others-window")], ["passed"] * 3)
+    self.assertNotIn("unfinished", shared.read("members.json")["One"])
+    # A person can remove the app there.
+    found = iter(["v1", None])
+    with mock.patch.object(shared, "there", lambda _: next(found)):
+      report = self.session(window=True, hold=True)
+    self.assertEqual(report.result("stays-window"), "failed")
+    self.assertTrue(shared.read("members.json")["One"]["unfinished"])
     self.calls.clear()
     self.session(lambda _, report: report.check("x", "", mock.Mock(side_effect=tartvm.Failed("no"))), window=True, hold=True)
     self.assertEqual(self.calls, ["start", "close"])

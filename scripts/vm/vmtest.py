@@ -23,13 +23,13 @@ something could not be tested.
 import argparse
 from pathlib import Path
 import plistlib
+import re
 import shutil
 import signal
 import subprocess
 import sys
 import tempfile
 import time
-import zipfile
 
 sys.dont_write_bytecode = True
 from account import OLDER, PASSWORD, USERNAME, username  # noqa: E402
@@ -270,9 +270,10 @@ def keep(report, vm, app, archive):
 
   vm.put_back = back
   if archive:
-    with zipfile.ZipFile(archive) as candidate:
-      info = plistlib.loads(candidate.read(f"{App.name}.app/Contents/Info.plist"))
-    vm.tested = "{}, commit {}".format(*identity(info))
+    with tempfile.TemporaryDirectory() as folder:
+      info = extract(archive, Path(folder))
+      signed = subprocess.run(["codesign", "-dvvv", f"{folder}/unpacked/{App.name}.app"], capture_output=True, text=True).stderr
+    vm.tested = "{}, commit {}, code ".format(*identity(info)) + "".join(re.findall("^CDHash=(.*)$", signed, re.M))
 
 
 def take(args, work):

@@ -375,7 +375,7 @@ class Report:
           self.vm.screenshot("FAILED-" + name)
           if self.on_failure:
             (self.output / f"FAILED-{name}.log").write_text(self.on_failure())
-        except (Failed, subprocess.TimeoutExpired, OSError) as second:
+        except Exception as second:  # The check has failed already. What cannot be shown about it must not end the job.
           item["detail"] += f" (no evidence: {second})"
     item["seconds"] = round(time.monotonic() - started, 1)
     self.items.append(item)

@@ -83,7 +83,8 @@ verdict is at best `INCOMPLETE`. Check the other half on a Mac.
 1. A job changes only MiniMon. Before and after it the code, settings, files in Application Support, permissions,
    start at login and process of the other apps are compared, and a difference is a `FAIL`. The report names what
    changed and shows no value. After the window of `open` is closed the VM starts once more without one, and they are
-   compared again.
+   compared again, and so is the version that stays. Which processes a person ended in the window is not seen: the
+   shutdown ends them all.
 2. The tested version stays until the next job of MiniMon, which removes it first. A job that failed or took too long
    puts it back. One that you stop leaves what was there at that moment. `status` names the versions in the VM and the
    apps whose last job did not end.

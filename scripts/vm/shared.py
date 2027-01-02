@@ -295,7 +295,7 @@ class SharedVM(VM):
     self.name, self.launched = NAME, False
     # The other apps that ran at the start, and those of them that ended since then.
     self.others, self.ended = {}, set()
-    # The version that has to be there at the end, as "version, commit", and how it gets there. Without a name any version is good.
+    # The version that has to be there at the end, as `there` names it, and how it gets there. Without a name any version is good.
     self.tested, self.put_back = None, None
 
   def clone(self):
@@ -413,10 +413,12 @@ def note_others(report, vm, others, before):
 
 
 def whole(vm, app):
-  """Whether macOS would run the app. A lost connection is no answer."""
-  answer = vm.run(f"codesign --verify --deep --strict '{app['path']}' 2>/dev/null && echo yes || echo no").text
+  """Whether macOS would run the app. Files that nobody can read and a lost connection are no answer."""
+  path = app["path"]
+  answer = vm.run(f"if ! test -e '{path}'; then echo no; elif ! tar -cf /dev/null '{path}' 2>/dev/null; then echo unreadable; "
+                  f"elif codesign --verify --deep --strict '{path}' 2>/dev/null; then echo yes; else echo no; fi").text
   if answer not in ("yes", "no"):
-    raise Failed(f"nobody knows whether {app['path']} is whole: {answer}")
+    raise Failed(f"nobody knows whether {path} is whole: {answer}")
   return answer == "yes"
 
 
@@ -435,12 +437,13 @@ def unchanged(vm, others, before):
 
 
 def there(vm):
-  """The version and commit of this app in the VM, or nothing."""
+  """The version, the commit and the code hash of this app in the VM, or nothing. Two signatures of one commit are two apps to macOS."""
   if not whole(vm, about()):
     return None
   info = plistlib.loads(vm.run(f"plutil -convert xml1 -o - '{about()['path']}/Contents/Info.plist'").stdout)
   prerelease = "-" + info["AppPrerelease"] if "AppPrerelease" in info else ""
-  return f"v{info['CFBundleShortVersionString']}{prerelease}, commit {info.get('AppCommit', 'unknown')}"
+  signed = vm.run(f"codesign -dvvv '{about()['path']}' 2>&1 | sed -n 's/^CDHash=//p'").text
+  return f"v{info['CFBundleShortVersionString']}{prerelease}, commit {info.get('AppCommit', 'unknown')}, code {signed}"
 
 
 def stays(report, vm):
@@ -456,14 +459,18 @@ def stays(report, vm):
   return found + back
 
 
-def compare_again(vm, others, before):
+def start_again(vm, others):
   """After a person worked in the window. Without one the VM starts once more, only to look."""
   try:
     vm.start()
     vm.watch(others)
-    return unchanged(vm, others, before)
   except Refused as reason:
     raise Failed(str(reason))
+
+
+def unfinished():
+  """Until this is taken back nobody knows whether the app is whole."""
+  write("members.json", {**(read("members.json") or {}), App.name: {**about(), "unfinished": True}})
 
 
 def until_closed(vm):
@@ -493,8 +500,7 @@ def session(wait, output, facts, window=False, hold=False, seconds=LIMIT):
       with limited(report, seconds):
         vm.start()
         report.vm = vm
-        # Until this job ends well nobody knows whether the app is whole.
-        write("members.json", {**members, App.name: {**about(), "unfinished": True}})
+        unfinished()
         facts["macOS"] = vm.run("sw_vers -productVersion").text
         report.check("others-before", "the other apps, before", lambda: note_others(report, vm, others, before))
         try:
@@ -508,12 +514,16 @@ def session(wait, output, facts, window=False, hold=False, seconds=LIMIT):
         report.check("others", "the other apps stay as they were", lambda: unchanged(vm, others, before), ["others-before"])
       if hold and not report.counts()["failed"]:
         report.vm = None
+        unfinished()
         until_closed(vm)
         vm.close()
         vm = SharedVM(output)
+        vm.tested = facts["stays in the VM"]
         with limited(report, RETURN):
+          report.check("window", "the VM starts once more after the window was closed", lambda: start_again(vm, others))
+          report.check("stays-window", "the tested version is still there", lambda: stays(report, vm), ["window"])
           report.check("others-window", "the other apps stay as they were while a person worked",
-                       lambda: compare_again(vm, others, before), ["others-before"])
+                       lambda: unchanged(vm, others, before), ["window", "others-before"])
     finally:
       report.vm = None
       vm.close()

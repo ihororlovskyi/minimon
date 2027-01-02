@@ -4,6 +4,7 @@ import json
 import io
 from pathlib import Path
 import plistlib
+import shutil
 import signal
 import subprocess
 import sys
@@ -11,7 +12,6 @@ import tempfile
 import time
 import unittest
 from unittest import mock
-import zipfile
 
 sys.dont_write_bytecode = True
 import account
@@ -448,11 +448,16 @@ class RunTest(Jobs):
   def test_the_version_that_has_to_stay_is_the_one_of_the_archive(self):
     with tempfile.TemporaryDirectory() as folder:
       archive, vm = Path(folder) / "x.zip", mock.Mock(tested=None)
-      info = {"CFBundleShortVersionString": "0.0.9", "AppPrerelease": "rc1", "AppCommit": "abc"}
-      with zipfile.ZipFile(archive, "w") as file:
-        file.writestr(f"{App.name}.app/Contents/Info.plist", plistlib.dumps(info))
+      contents = Path(folder) / f"{App.name}.app/Contents"
+      (contents / "MacOS").mkdir(parents=True)
+      shutil.copy("/usr/bin/true", contents / "MacOS/x")
+      info = {"CFBundleShortVersionString": "0.0.9", "AppPrerelease": "rc1", "AppCommit": "abc", "CFBundleExecutable": "x",
+              "CFBundleIdentifier": App.bundle}
+      (contents / "Info.plist").write_bytes(plistlib.dumps(info))
+      subprocess.run(["codesign", "--force", "--sign", "-", contents.parent], check=True, capture_output=True)
+      subprocess.run(["ditto", "-c", "-k", "--keepParent", contents.parent, archive], check=True)
       report = tartvm.Report(folder, {})
-      with mock.patch.object(vmtest, "put_back") as back, mock.patch.object(vmtest, "App", mock.Mock(hosts=())) as kind, \
+      with mock.patch.object(vmtest, "put_back") as back, mock.patch.object(vmtest, "App", mock.Mock(hosts=(), bundle=App.bundle)) as kind, \
            contextlib.redirect_stdout(io.StringIO()):
         kind.name = App.name
         vmtest.keep(report, vm, mock.Mock(), archive)
@@ -462,7 +467,7 @@ class RunTest(Jobs):
         report.check("previous", "", lambda: "")
         vm.put_back()
         back.assert_called_once()
-    self.assertEqual(vm.tested, "v0.0.9-rc1, commit abc")
+    self.assertRegex(vm.tested, "^v0.0.9-rc1, commit abc, code [0-9a-f]{40}$")
 
   def test_nothing_is_installed_over_a_version_that_did_not_go(self):
     code, _ = self.run_with(remove_previous=tartvm.Failed("still there"))
