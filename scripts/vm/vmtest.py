@@ -261,19 +261,21 @@ def put_back(vm, app, archive):
 # Commands
 
 
-def keep(report, vm, app, archive):
+def keep(report, vm, archive):
   """What has to be in the VM at the end, also after a job that was cut short."""
-  def back():
+  def back(vm):
     if missed := [need for need in ground() if report.result(need) != "passed"]:
       raise Failed("nothing was installed: " + ", ".join(missed) + " did not pass")
-    return put_back(vm, app, archive)
+    return put_back(vm, App(vm), archive)
 
   vm.put_back = back
   if archive:
     with tempfile.TemporaryDirectory() as folder:
       info = extract(archive, Path(folder))
       signed = subprocess.run(["codesign", "-dvvv", f"{folder}/unpacked/{App.name}.app"], capture_output=True, text=True).stderr
-    vm.tested = "{}, commit {}, code ".format(*identity(info)) + "".join(re.findall("^CDHash=(.*)$", signed, re.M))
+    if not (code := re.search("^CDHash=(.+)$", signed, re.M)):
+      raise Refused(f"the candidate has no signature: {signed.strip()}")
+    vm.tested = "{}, commit {}, code {}".format(*identity(info), code[1])
 
 
 def take(args, work):
@@ -314,7 +316,7 @@ def run(args, output, work):
   archive, facts = take(args, work)
   with shared.session(args.wait, output, facts) as (vm, report):
     app = App(vm)
-    keep(report, vm, app, archive)
+    keep(report, vm, archive)
     previous(report, vm, app)
     install(report, vm, app)
     report.check("open", "first open through Finder", lambda: open_past_gatekeeper(vm, app), ["install"])
@@ -344,7 +346,7 @@ def open_for_person(args, output, work):
   archive, facts = take(args, work)
   with shared.session(args.wait, output, facts, window=True, hold=True) as (vm, report):
     app = App(vm)
-    keep(report, vm, app, archive)
+    keep(report, vm, archive)
     update = archive if App.asks_after_update else None
     there = first_start(report, vm, app, None if update else archive)
     if update:
@@ -399,7 +401,7 @@ def prepare(args, output, work):
   limit = shared.LIMIT + (len(App.PERMISSIONS) + 1) * shared.PERSON
   with shared.session(args.wait, output, facts, window=True, seconds=limit) as (vm, report):
     app = App(vm)
-    keep(report, vm, app, archive)
+    keep(report, vm, archive)
     there = first_start(report, vm, app, archive)
     report.check("authorize", WORKS, app.ask_person if App.PERMISSIONS else app.authorize, [there])
     report.check("login", "Launch at Login", lambda: approve_login(vm, app), [there])

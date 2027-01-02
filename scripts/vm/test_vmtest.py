@@ -460,12 +460,12 @@ class RunTest(Jobs):
       with mock.patch.object(vmtest, "put_back") as back, mock.patch.object(vmtest, "App", mock.Mock(hosts=(), bundle=App.bundle)) as kind, \
            contextlib.redirect_stdout(io.StringIO()):
         kind.name = App.name
-        vmtest.keep(report, vm, mock.Mock(), archive)
+        vmtest.keep(report, vm, archive)
         with self.assertRaisesRegex(tartvm.Failed, "previous"):
-          vm.put_back()
+          vm.put_back(vm)
         back.assert_not_called()
         report.check("previous", "", lambda: "")
-        vm.put_back()
+        vm.put_back(vm)
         back.assert_called_once()
     self.assertRegex(vm.tested, "^v0.0.9-rc1, commit abc, code [0-9a-f]{40}$")
 

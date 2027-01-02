@@ -401,24 +401,22 @@ def about():
 
 
 def note_others(report, vm, others, before):
-  broken = [name for name, item in others.items() if "unfinished" in item and not whole(vm, item)]
+  broken = [name for name, item in others.items() if "unfinished" in item and not yes(vm, f"test -e '{item['path']}'")]
   for name in broken:
-    # Its own job was broken off in the middle of an installation. There is nothing to compare, and its next job replaces it.
+    # Its own job was broken off between two installations. There is nothing to compare until its next job.
     del others[name]
   vm.watch(others)
   before.update(look(vm, others))
-  names = [f"{name} {item['version']}" for name, item in before.items()] + [f"{name} (its last job was broken off)" for name in broken]
+  names = [f"{name} {item['version']}" for name, item in before.items()] + [f"{name} (not there, its last job was broken off)" for name in broken]
   report.facts["other apps in the VM"] = ", ".join(names) or "none"
   return report.facts["other apps in the VM"]
 
 
-def whole(vm, app):
-  """Whether macOS would run the app. Files that nobody can read and a lost connection are no answer."""
-  path = app["path"]
-  answer = vm.run(f"if ! test -e '{path}'; then echo no; elif ! tar -cf /dev/null '{path}' 2>/dev/null; then echo unreadable; "
-                  f"elif codesign --verify --deep --strict '{path}' 2>/dev/null; then echo yes; else echo no; fi").text
+def yes(vm, question):
+  """A lost connection is no answer."""
+  answer = vm.run(f"if {question}; then echo yes; else echo no; fi").text
   if answer not in ("yes", "no"):
-    raise Failed(f"nobody knows whether {path} is whole: {answer}")
+    raise Failed(f"nobody knows whether {question}: {answer}")
   return answer == "yes"
 
 
@@ -437,12 +435,15 @@ def unchanged(vm, others, before):
 
 
 def there(vm):
-  """The version, the commit and the code hash of this app in the VM, or nothing. Two signatures of one commit are two apps to macOS."""
-  if not whole(vm, about()):
+  """The version, the commit and the code hash of this app in the VM, or nothing when it is not there or not whole. Two signatures of
+  one commit are two apps to macOS."""
+  if not yes(vm, f"codesign --verify --deep --strict '{about()['path']}' 2>/dev/null"):
     return None
   info = plistlib.loads(vm.run(f"plutil -convert xml1 -o - '{about()['path']}/Contents/Info.plist'").stdout)
   prerelease = "-" + info["AppPrerelease"] if "AppPrerelease" in info else ""
   signed = vm.run(f"codesign -dvvv '{about()['path']}' 2>&1 | sed -n 's/^CDHash=//p'").text
+  if not signed:
+    raise Failed("macOS names no code hash")
   return f"v{info['CFBundleShortVersionString']}{prerelease}, commit {info.get('AppCommit', 'unknown')}, code {signed}"
 
 
@@ -450,7 +451,7 @@ def stays(report, vm):
   """Whatever the checks said, the tested version is in the VM for the next job and for a presentation."""
   found, back = there(vm), ""
   if vm.put_back and (not found or vm.tested not in (None, found)):
-    vm.put_back()
+    vm.put_back(vm)
     found, back = there(vm), ", installed again at the end"
   if not found or vm.tested not in (None, found):
     raise Failed(f"{found or 'nothing'} is in the VM")
@@ -512,13 +513,13 @@ def session(wait, output, facts, window=False, hold=False, seconds=LIMIT):
       with limited(report, RETURN):
         report.check("stays", "the tested version stays in the VM", lambda: stays(report, vm))
         report.check("others", "the other apps stay as they were", lambda: unchanged(vm, others, before), ["others-before"])
-      if hold and not report.counts()["failed"]:
-        report.vm = None
+      if hold and not report.counts()["failed"] and report.result("stays") == "passed":
+        report.vm, put_back = None, vm.put_back
         unfinished()
         until_closed(vm)
         vm.close()
         vm = SharedVM(output)
-        vm.tested = facts["stays in the VM"]
+        vm.tested, vm.put_back = facts["stays in the VM"], put_back
         with limited(report, RETURN):
           report.check("window", "the VM starts once more after the window was closed", lambda: start_again(vm, others))
           report.check("stays-window", "the tested version is still there", lambda: stays(report, vm), ["window"])

@@ -372,7 +372,7 @@ class SessionTest(Machines):
 
       def run(self, command, **_):
         answer = mock.Mock(stdout=plistlib.dumps({"CFBundleShortVersionString": "0.0.9", "AppCommit": "abc"}), returncode=0)
-        answer.text = test.whole if "--verify" in command else "c0de" if "codesign" in command else "14.8"
+        answer.text = test.whole if "then echo yes" in command else "c0de" if "codesign" in command else "14.8"
         return answer
 
       def screenshot(self, name):
@@ -448,7 +448,7 @@ class SessionTest(Machines):
     shared.write("members.json", {"Two": {**MEMBERS["Two"], "unfinished": True}})
     with mock.patch.object(shared, "there", lambda _: "v1, commit x"):
       report = self.session()
-    self.assertIn("Two (its last job was broken off)", report.facts["other apps in the VM"])
+    self.assertIn("Two (not there, its last job was broken off)", report.facts["other apps in the VM"])
     self.assertEqual(report.result("others"), "passed")
     self.assertTrue(shared.read("members.json")["Two"]["unfinished"])
 
@@ -502,10 +502,16 @@ class SessionTest(Machines):
     self.assertEqual(self.calls, ["start", "waits", "close", "start", "close"])
     self.assertEqual([report.result(name) for name in ("window", "stays-window", "others-window")], ["passed"] * 3)
     self.assertNotIn("unfinished", shared.read("members.json")["One"])
-    # A person can remove the app there.
-    found = iter(["v1", None])
-    with mock.patch.object(shared, "there", lambda _: next(found)):
-      report = self.session(window=True, hold=True)
+    # A person can remove the app there. Then it comes back, or the job fails.
+    def body(vm, _):
+      vm.tested, vm.put_back = "v1", self.back
+    self.back = mock.Mock()
+    for at_last, result in (("v1", "passed"), (None, "failed")):
+      found = iter(["v1", None, at_last])
+      with mock.patch.object(shared, "there", lambda _: next(found)):
+        report = self.session(body, window=True, hold=True)
+      self.assertEqual(report.result("stays-window"), result)
+    self.assertEqual(self.back.call_count, 2)
     self.assertEqual(report.result("stays-window"), "failed")
     self.assertTrue(shared.read("members.json")["One"]["unfinished"])
     self.calls.clear()
