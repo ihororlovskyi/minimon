@@ -1,8 +1,8 @@
 # VM tests of MiniMon
 
-They install MiniMon in a disposable macOS VM, start it, check it and delete the VM.
-No person and no password take part. The Mac you work on is not touched: `run` and `functional` open no window on it, and its
-clipboard, folders, Keychain and permissions are not shared with the VM.
+They install MiniMon in the macOS VM `apps-shared`, check it and leave it there. MiniMon needs no permission, so no
+person takes part. The Mac you work on is not touched: `run` and `functional` open no window on it, and its clipboard,
+folders, Keychain and permissions are not shared with the VM.
 
 Everything the tests need is in this repository.
 
@@ -21,7 +21,7 @@ Everything the tests need is in this repository.
 3. From the root of the repository:
 
    ```sh
-   scripts/vm-test.sh setup --download  # once: the image of macOS (about 30 GB) and the clean VM made from it
+   scripts/vm-test.sh setup --download  # once: the image of macOS (about 30 GB), a clean VM and apps-shared made from it
    scripts/vm-test.sh doctor            # what is ready, by names and without values; starts nothing
    ```
 
@@ -32,24 +32,21 @@ the window of `open`. The VM itself is described in [app.py](app.py).
 ## Every day
 
 ```sh
+scripts/vm-test.sh status                   # which apps are in the VM, who works and who waits; starts nothing
 scripts/vm-test.sh run                      # life cycle of the released version
 scripts/vm-test.sh run --candidate <path>   # the same with an .app or its ZIP as the update
 scripts/vm-test.sh functional               # what the app does, for the last commit
 scripts/vm-test.sh functional --candidate <commit, .app or ZIP>
-scripts/vm-test.sh open --candidate <path>  # the same installation in a window, for a person
-scripts/vm-test.sh prepare                  # once: keeps a VM with the released app ready to use
-scripts/vm-test.sh run --profile ready      # starts from that VM instead of the clean one
+scripts/vm-test.sh open --candidate <path>  # the app in a window, for a person
+scripts/vm-test.sh prepare --candidate <path>  # once: a person approves what macOS asks
 ```
 
-`open` leaves the VM running and prints the command that stops and deletes it. `prepare` keeps a stopped VM. Every other command
-deletes its VM, also after a failure or Control-C.
+Each of the last six first removes the version of MiniMon that is in the VM, with its settings, and leaves its own
+there, also after a failure. The VM is shut down at the end. With `open` it runs until you shut it down in its window:
+the app runs in its window.
 
-`--profile ready` tests an update, a restart and an uninstall sooner. When that VM was made from a candidate, Homebrew installed
-nothing there, and the uninstall is skipped too. Its result is at best `INCOMPLETE`, because the installation
-and the first open are not in it.
-
-macOS allows two running VMs. When both places are taken the command names them and stops, or waits with `--wait MINUTES`. It
-never stops a VM it did not start, and neither should you.
+One job and one VM at a time. A job that has to wait says who is first and stops, or waits with `--wait MINUTES`. It
+never stops a VM that somebody else uses, and neither should you.
 
 ## Results
 
@@ -68,7 +65,8 @@ There are two verdicts, and one never stands for the other:
 `build/vm/<time>` holds `report.md` and `report.json` with every check, screenshots, and `lifecycle.json` or `functional.json`:
 the same fields in both, `contract`, `app`, `kind`, `verdict`, `exit code`, `version`, `commit`, `functions` and `apart`.
 
-`APART` in the output names what no VM can show: the look of the charts on a real display and the readings during a long sleep. Check that on a Mac.
+`APART` in the output names what no VM can show: the look of the charts on a real display and the readings during a long sleep, and an installation
+on a Mac that never had the app. Check that on a Mac.
 
 ## Readings
 
@@ -80,37 +78,31 @@ verdict is at best `INCOMPLETE`. Check the other half on a Mac.
 
 ## The shared VM
 
-A second way to test, for speed and for what shows only when several apps live together. It is a pilot.
+`apps-shared` is one VM for several apps of this Mac. No test makes a copy of it.
 
-```sh
-scripts/vm-test.sh shared status            # who is in the VM, who waits, who works; starts nothing
-scripts/vm-test.sh shared join              # once: installs the released app into the VM, which keeps it
-scripts/vm-test.sh shared smoke             # a quick look at the app next to the others
-scripts/vm-test.sh shared smoke --candidate <path>
-scripts/vm-test.sh shared remove            # deletes both VMs of this queue
-```
-
-1. The VM `apps-shared` runs only during a job. `apps-shared-clean` is its stopped copy from the last `join`. After a candidate, a
-   failure or a job that died the next job makes the first one again from the copy.
-2. One job works at a time, in the order they came. `--wait MINUTES` waits for the turn and for a place. Nobody takes the turn away
-   by force, and the checks of a job end after 15 minutes, `join` has one hour more for each question to a person. Making and
-   deleting a VM comes on top. The queue is the folder
-   `~/Library/Application Support/Tart VM Queue/apps-shared` on this Mac.
-3. A job changes only the app of this repository. Before and after it the code, settings, files, permissions, start at login and process of
-   the others are compared, and a difference is a `FAIL`. The report names what changed and shows no value.
-4. Permissions are given by a person, once, in the window of `join`. MiniMon needs none, so no window opens for it. When
-   macOS wants a person to approve Launch at Login, `join` says so: `join --window` shows the page and waits. With a candidate
-   macOS restarts once more, because the first start was the one of the version before it. Without another app in the VM the
-   verdict is `INCOMPLETE`.
-5. Until a clone is whole it has a name that nobody can guess, so what a failed job leaves is no VM of somebody else. A VM with one of the two names that this queue did not make belongs to somebody else: nothing is touched, and the job does not start.
-6. The report is of the kind `Smoke`, in `smoke.json`, with the verdicts above. It is never a proof of a clean installation, and none of `Lifecycle` or `Functional`: a
-   release is accepted with `run` and `functional`, each in a clean clone of its own.
+1. A job changes only MiniMon. Before and after it the code, settings, files in Application Support, permissions,
+   start at login and process of the other apps are compared, and a difference is a `FAIL`. The report names what
+   changed and shows no value. After the window of `open` is closed the VM starts once more without one, and they are
+   compared again, and so is the version that stays. Which processes a person ended in the window is not seen: the
+   shutdown ends them all.
+2. The tested version stays until the next job of MiniMon, which removes it first. A job that failed or took too long
+   puts it back. One that you stop leaves what was there at that moment. `status` names the versions in the VM and the
+   apps whose last job did not end.
+3. Permissions of macOS stay too: they belong to the signature of the app. No test resets them.
+4. Jobs work in the order they came. Nobody takes the turn away by force, and the checks of a job end after two hours,
+   with one hour more for each answer of a person. The queue is the folder `~/Library/Application Support/Tart VM
+   Queue/apps-shared` on this Mac.
+5. The next job stops the VM of a job that died. A VM with this name that the queue did not make belongs to somebody
+   else: nothing is touched, and the job does not start.
+6. An installation on a Mac that never had the app is not tested here. Every verdict lists it as `APART`.
+7. An older copy of these scripts put a saved copy in place of the VM. After the first job of this version it refuses
+   to start: update that checkout.
 
 ## Rules
 
 1. Never put a real account, key or password into the VM or into a test, and never print or commit a value of `.env/.env`.
 2. Never run the commands of these scripts that change the guest on a Mac.
-3. The clean VM is only cloned. The tests refuse to start when it is running.
+3. Change nothing in the VM by hand but this app, and never delete the VM: it holds the tested versions and permissions of the others.
 4. When macOS wants a person, do not get around it: the check is `skipped`, and the report names it.
 5. What was skipped is not tested, whatever the reason is.
 
@@ -122,8 +114,8 @@ every pull request, and a failure makes the CI red. GitHub's runners cannot star
 `run` and `functional` are a stage of their own on an Apple Silicon Mac. A green CI is no proof of them.
 
 Later that Mac can be a runner of its own. On a dedicated Apple Silicon Mac the same commands work
-without a person: `doctor` ends with 2 while something is missing and with 0 when only both
-places are `BUSY`, `--wait` queues, the exit codes are above, and `build/vm`
+without a person: `doctor` ends with 2 while something is missing and with 0 when only the
+VM is `BUSY`, `--wait` queues, the exit codes are above, and `build/vm`
 is the artifact to keep. The user of that Mac has to be logged in. Run one job at a time, and never one for a pull request of a
 stranger: a build runs its code on that Mac before the VM starts.
 
@@ -132,5 +124,5 @@ stranger: a build runs its code on that Mac before the VM starts.
 1. `vmtest.py` is the command, `tartvm.py` the VM and the report, `ui.swift` looks at windows and presses keys inside the guest.
 2. `functional.py` starts `scripts/test-vm.py` and judges its report. The contract of that script is at its top.
 3. `app.py` is what is special about MiniMon.
-4. `account.py` reads `.env/.env`.
+4. `shared.py` is the shared VM and its queue, `account.py` reads `.env/.env`.
 5. After a change run `python3 scripts/vm/test_vmtest.py` and `python3 scripts/vm/test_shared.py`, then `run` and `functional`.

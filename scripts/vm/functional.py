@@ -1,9 +1,10 @@
 """Starts scripts/test-vm.py and judges its report by the functions named in app.py.
 
 The contract of that script:
-1. It takes `--candidate` (a commit, an .app or a ZIP) and `--template` (the clean VM), and deletes the VMs it makes.
+1. It takes `--candidate` (a commit, an .app or a ZIP) and `--wait` (minutes), works in one `session` of shared.py, removes the
+   earlier version of the app and leaves the tested one in the VM.
 2. It ends with 0 passed, 1 a check failed, 2 nothing was started, 3 something could not be tested. After SIGTERM it
-   deletes its VMs first.
+   shuts the VM down first.
 3. It leaves build/vm/<time>/report.json and prints the path of report.md beside it, absolute or from the root of the
    repository, as a line of its own. The JSON has `facts`, and `checks` with `id` and `result`, which is passed, failed or skipped.
 4. No account, key or device of a person goes into the VM.
@@ -58,7 +59,7 @@ def save_verdict(folder, kind, app, result, code, rows, facts):
 
 
 def execute(command):
-  """Runs the script and returns its exit code and the report it names. Stopped by a signal, it deletes its VM first."""
+  """Runs the script and returns its exit code and the report it names. Stopped by a signal, it shuts the VM down first."""
   child, asked, stopped, report = None, False, False, None
 
   def stop(*_):
@@ -92,14 +93,14 @@ def execute(command):
       signal.signal(number, handler)
 
 
-def functional(app, repo, template, candidate=None):
+def functional(app, repo, candidate=None, wait=0):
   script = repo / SCRIPT
   if not script.is_file():
     print(f"{app.name} has no {SCRIPT}, so none of its functions is tested in a VM.")
     show(app, judge(app.functions, []), "INCOMPLETE")
     return CODES["INCOMPLETE"]
   before = set((repo / "build/vm").glob("*/report.json"))
-  code, path = execute([sys.executable, str(script), "--template", template, *(["--candidate", candidate] if candidate else [])])
+  code, path = execute([sys.executable, str(script), "--wait", f"{wait:g}", *(["--candidate", candidate] if candidate else [])])
   if code == 2:
     print("Functional NOT RUN: the script of the app started nothing")
     return 2
