@@ -267,11 +267,28 @@ def clear():
     write("vm-owner.json", known_as)
 
 
+def opened():
+  """The process of Tart with the VM, when there is one. A VM with sound is started as an app of its own, so it notes nothing."""
+  found = subprocess.run(["pgrep", "-f", f"/tart run .*{NAME}$"], capture_output=True, text=True).stdout.split()
+  return process(int(found[0])) if len(found) == 1 else None
+
+
+def unnoted(started):
+  """What a job started that died before it noted the process: the one that began within a minute after the job said so."""
+  while not (vm := opened()) and time.time() - started < 20:
+    time.sleep(1)
+  if vm and vm["born"] and -1 <= time.mktime(time.strptime(vm["born"])) - started <= 60:
+    return vm
+  return None
+
+
 def recover():
   """The holder of the turn stops the VM of a job that died. Nothing in the VM is put back: the next job of that app replaces it."""
   clear()
   state, known = read("state.json"), machines()
   vm = read("vm.json") if state else None
+  if state and not vm and not alive(state["job"]) and "started" in state:
+    vm = unnoted(state["started"])
   if known.get(NAME, {}).get("State") == "running" or alive(vm):
     own(known)
     command = subprocess.run(["ps", "-o", "command=", "-p", str(vm["pid"])], capture_output=True, text=True).stdout.split() if vm else []
@@ -309,15 +326,13 @@ class SharedVM(VM):
   def launch(self, options):
     # Written before the start: whoever finds the file knows that a job is at work, or died.
     forget("vm.json")
-    write("state.json", {"app": App.name, "job": process(os.getpid())})
+    write("state.json", {"app": App.name, "job": process(os.getpid()), "started": time.time()})
     self.starter = ("/bin/sh", "-c", NOTE, "sh", str(FOLDER / "vm.json"), str(tartvm.handed[0]))
     self.launched = True
     super().launch(options)
     if not self.process:
-      # A VM with sound is started as an app of its own, so its process is found by its command.
-      found = subprocess.run(["pgrep", "-f", f"/tart run .*{NAME}$"], capture_output=True, text=True).stdout.split()
-      if len(found) == 1:
-        write("vm.json", process(int(found[0])))
+      if found := opened():
+        write("vm.json", found)
 
   def pids(self):
     return {name: self.run(f"pgrep -x '{app['process']}'", check=False).stdout.decode().split() for name, app in self.others.items()}

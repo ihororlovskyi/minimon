@@ -230,7 +230,14 @@ def uninstall(vm, app):
 
 def install(report, vm, app, archive=None):
   """The released app the way a user gets it, or a candidate."""
-  title, body = "released version from Homebrew", lambda: install_release(vm, app)
+  def release():
+    text = install_release(vm, app)
+    # Without a candidate this is the tested version. Homebrew can have a newer one when it is installed again.
+    if not vm.tested:
+      vm.tested = shared.there(vm) or shared.failed("macOS does not take the released app for whole")
+    return text
+
+  title, body = "released version from Homebrew", release
   if archive:
     title, body = "the candidate", lambda: install_candidate(vm, app, archive)
   report.check("install", title, body, ground())

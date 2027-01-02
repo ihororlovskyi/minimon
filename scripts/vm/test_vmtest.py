@@ -362,6 +362,18 @@ class WindowTest(Jobs):
     pages["login_page"].assert_called_once()
 
 
+class ReleaseTest(unittest.TestCase):
+  def test_the_release_that_was_tested_is_the_one_that_stays(self):
+    for found, result in (("v1, commit a, code b", "passed"), (None, "failed")):
+      vm = mock.Mock(tested=None)
+      with tempfile.TemporaryDirectory() as folder, contextlib.redirect_stdout(io.StringIO()), \
+           mock.patch.object(vmtest, "install_release", return_value="installed"), mock.patch.object(vmtest, "ground", lambda: ()), \
+           mock.patch.object(vmtest.shared, "there", lambda _: found):
+        report = tartvm.Report(folder, {})
+        vmtest.install(report, vm, mock.Mock())
+      self.assertEqual((report.result("install"), vm.tested), (result, found))
+
+
 class PreviousTest(unittest.TestCase):
   """The version of the job before goes, and nothing else."""
 

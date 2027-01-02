@@ -242,6 +242,19 @@ class RecoverTest(Machines):
     shared.recover()
     self.assertEqual(self.commands, [])
 
+  def test_a_vm_with_sound_that_nobody_noted_is_stopped(self):
+    """It is an app of its own, and its job died before it noted the process."""
+    self.kept("running")
+    found = self.running()
+    with mock.patch.object(shared, "opened", lambda: found):
+      self.assertEqual(shared.unnoted(time.time()), found)
+      # Somebody started this one by hand, long after the job or before it.
+      self.assertIsNone(shared.unnoted(time.time() - 3600))
+      self.assertIsNone(shared.unnoted(time.time() + 3600))
+      shared.write("state.json", {"app": "One", "job": DEAD, "started": time.time()})
+      shared.recover()
+    self.assertEqual(self.commands, [("stop", shared.NAME)])
+
   def test_the_app_of_a_dead_job_of_the_first_form_is_known(self):
     self.kept()
     both = {**MEMBERS, "Three": {"bundle": "three"}}
