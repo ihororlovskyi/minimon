@@ -451,7 +451,17 @@ class RunTest(Jobs):
       info = {"CFBundleShortVersionString": "0.0.9", "AppPrerelease": "rc1", "AppCommit": "abc"}
       with zipfile.ZipFile(archive, "w") as file:
         file.writestr(f"{App.name}.app/Contents/Info.plist", plistlib.dumps(info))
-      vmtest.keep(vm, mock.Mock(), archive)
+      report = tartvm.Report(folder, {})
+      with mock.patch.object(vmtest, "put_back") as back, mock.patch.object(vmtest, "App", mock.Mock(hosts=())) as kind, \
+           contextlib.redirect_stdout(io.StringIO()):
+        kind.name = App.name
+        vmtest.keep(report, vm, mock.Mock(), archive)
+        with self.assertRaisesRegex(tartvm.Failed, "previous"):
+          vm.put_back()
+        back.assert_not_called()
+        report.check("previous", "", lambda: "")
+        vm.put_back()
+        back.assert_called_once()
     self.assertEqual(vm.tested, "v0.0.9-rc1, commit abc")
 
   def test_nothing_is_installed_over_a_version_that_did_not_go(self):

@@ -111,25 +111,16 @@ class TurnTest(QueueTest):
   def test_the_first_form_is_taken_over(self):
     """Runners of the first form put an old copy in place of the VM. They refuse the new number."""
     shared.write("contract.json", 1)
-    with mock.patch.object(shared, "SETTLE", 0), shared.turn(0):
+    with shared.turn(0):
       self.assertEqual(shared.read("contract.json"), 2)
 
-  def test_a_runner_of_the_first_form_that_waits_goes_first(self):
-    """It read the old number and does not look again, so nothing new may be in the VM before it is done."""
-    shared.write("contract.json", 1)
-    (self.folder / "tickets").mkdir(exist_ok=True)
-    waiting = f"tickets/{time.time_ns() + 10 ** 9}-1.json"
-    shared.write(waiting, {"app": "Old", "folder": "/old", **shared.process(os.getpid())})
-    with mock.patch.object(shared, "SETTLE", 0):
-      with self.assertRaisesRegex(shared.Busy, "Old"):
-        self.enter(0.05)
-      shared.forget(waiting)
-      with shared.turn(0):
-        pass
-
-  def enter(self, minutes):
-    with shared.turn(minutes):
-      self.fail("the turn was taken before the old runner was done")
+  def test_a_runner_of_the_first_form_finds_no_vm_of_its_own(self):
+    """One that waits read the old number already. It looks for its VM in owner.json when its turn comes."""
+    shared.write("owner.json", {"one": ["mark"]})
+    self.assertEqual(shared.owner(), {"one": ["mark"]})
+    with shared.turn(0):
+      self.assertIsNone(shared.read("owner.json"))
+      self.assertEqual(shared.owner(), {"one": ["mark"]})
 
 
 class Machines(QueueTest):
@@ -178,7 +169,7 @@ class Machines(QueueTest):
 
   def kept(self, state="stopped"):
     self.make(shared.NAME)
-    shared.write("owner.json", {shared.NAME: shared.mark(shared.NAME)})
+    shared.write("vm-owner.json", {shared.NAME: shared.mark(shared.NAME)})
     self.known[shared.NAME]["State"] = state
     shared.write("members.json", MEMBERS)
 
@@ -254,7 +245,7 @@ class RecoverTest(Machines):
     self.make("base")
     self.assertIn("Made", shared.make("base"))
     self.assertEqual(self.commands, [("clone", "base", shared.NAME)])
-    self.assertNotIn("making", shared.read("owner.json"))
+    self.assertNotIn("making", shared.read("vm-owner.json"))
     self.assertIn("Kept", shared.make("base"))
     self.assertEqual(len(self.commands), 1)
 
@@ -274,7 +265,7 @@ class RecoverTest(Machines):
 
     def dies(name, data):
       nonlocal count
-      count += name == "owner.json"
+      count += name == "vm-owner.json"
       if count == 3:
         raise KeyboardInterrupt
       real(name, data)
@@ -328,12 +319,12 @@ class RecoverTest(Machines):
 
   def test_a_clone_that_cannot_be_deleted_stays_noted(self):
     self.make("apps-shared-1234")
-    shared.write("owner.json", {"making": "apps-shared-1234"})
+    shared.write("vm-owner.json", {"making": "apps-shared-1234"})
     failing = lambda *_, **__: mock.Mock(returncode=1, stderr=b"no")
     for command in (shared.recover, lambda: shared.make("base")):
       with mock.patch.object(shared, "tart", failing), self.assertRaises(shared.Refused):
         command()
-      self.assertEqual(shared.read("owner.json")["making"], "apps-shared-1234")
+      self.assertEqual(shared.read("vm-owner.json")["making"], "apps-shared-1234")
 
   def test_tart_is_noted_before_it_runs(self):
     """The command that stands for Tart sees its own number in the file already."""
@@ -360,7 +351,7 @@ class SessionTest(Machines):
     self.kept()
     self.seen = {"Two": {"version": "1", "code": ["1"], "process": ["7"]}}
     self.look = mock.Mock(side_effect=lambda _, apps: {name: dict(self.seen[name]) for name in apps})
-    self.ended, self.calls = set(), []
+    self.ended, self.calls, self.whole = set(), [], "yes"
 
   def session(self, body=lambda vm, report: None, start=None, closes=None, **options):
     """Returns the report after one turn of the app One."""
@@ -381,7 +372,7 @@ class SessionTest(Machines):
 
       def run(self, command, **_):
         answer = mock.Mock(stdout=plistlib.dumps({"CFBundleShortVersionString": "0.0.9", "AppCommit": "abc"}), returncode=0)
-        answer.text = "14.8"
+        answer.text = test.whole if "codesign" in command else "14.8"
         return answer
 
       def screenshot(self, name):
@@ -449,9 +440,14 @@ class SessionTest(Machines):
   def test_an_app_whose_job_was_broken_off_is_compared_when_it_is_whole(self):
     shared.write("members.json", {"Two": {**MEMBERS["Two"], "unfinished": True}})
     self.assertEqual(self.session().facts["other apps in the VM"], "Two 1")
-    self.look.side_effect = lambda _, apps: (_ for _ in ()).throw(tartvm.Failed("no code hash")) if apps else {}
+    # It is there, so nobody may leave it out because something cannot be read.
+    self.look.side_effect = tartvm.Failed("no settings")
     shared.write("members.json", {"Two": {**MEMBERS["Two"], "unfinished": True}})
-    report = self.session()
+    self.assertEqual(self.session().result("others-before"), "failed")
+    self.look.side_effect, self.whole = lambda *_: {}, "no"
+    shared.write("members.json", {"Two": {**MEMBERS["Two"], "unfinished": True}})
+    with mock.patch.object(shared, "there", lambda _: "v1, commit x"):
+      report = self.session()
     self.assertIn("Two (its last job was broken off)", report.facts["other apps in the VM"])
     self.assertEqual(report.result("others"), "passed")
     self.assertTrue(shared.read("members.json")["Two"]["unfinished"])
@@ -483,6 +479,17 @@ class SessionTest(Machines):
     self.assertEqual(self.calls, ["start", "close"])
     self.assertEqual(signal.alarm(0), 0)
 
+  def test_an_error_between_the_checks_is_a_failure_and_the_version_comes_back(self):
+    def body(vm, _):
+      vm.tested, vm.put_back = "v0.0.9, commit abc", mock.Mock()
+      self.vm = vm
+      raise ValueError("no such setting")
+    found = iter([None, "v0.0.9, commit abc"])
+    with mock.patch.object(shared, "there", lambda _: next(found)):
+      report = self.session(body)
+    self.vm.put_back.assert_called_once()
+    self.assertEqual((report.result("job"), report.result("stays")), ("failed", "passed"))
+
   def test_a_job_that_is_stopped_shuts_the_vm_down(self):
     with self.assertRaises(SystemExit):
       self.session(lambda *_: sys.exit(143))
@@ -492,8 +499,8 @@ class SessionTest(Machines):
 
   def test_a_person_keeps_the_window_only_after_a_good_job(self):
     report = self.session(window=True, hold=True)
-    self.assertEqual(self.calls, ["start", "waits", "close"])
-    self.assertEqual(report.result("others-window"), "skipped")
+    self.assertEqual(self.calls, ["start", "waits", "close", "start", "close"])
+    self.assertEqual(report.result("others-window"), "passed")
     self.calls.clear()
     self.session(lambda _, report: report.check("x", "", mock.Mock(side_effect=tartvm.Failed("no"))), window=True, hold=True)
     self.assertEqual(self.calls, ["start", "close"])

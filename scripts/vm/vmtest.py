@@ -233,7 +233,12 @@ def install(report, vm, app, archive=None):
   title, body = "released version from Homebrew", lambda: install_release(vm, app)
   if archive:
     title, body = "the candidate", lambda: install_candidate(vm, app, archive)
-  report.check("install", title, body, ["previous", *(["hosts"] if App.hosts else [])])
+  report.check("install", title, body, ground())
+
+
+def ground():
+  """Without these nothing is installed: no version over one that could not be removed, and no app with a way to the real service."""
+  return ["previous", *(["hosts"] if App.hosts else [])]
 
 
 def previous(report, vm, app):
@@ -256,9 +261,14 @@ def put_back(vm, app, archive):
 # Commands
 
 
-def keep(vm, app, archive):
+def keep(report, vm, app, archive):
   """What has to be in the VM at the end, also after a job that was cut short."""
-  vm.put_back = lambda: put_back(vm, app, archive)
+  def back():
+    if missed := [need for need in ground() if report.result(need) != "passed"]:
+      raise Failed("nothing was installed: " + ", ".join(missed) + " did not pass")
+    return put_back(vm, app, archive)
+
+  vm.put_back = back
   if archive:
     with zipfile.ZipFile(archive) as candidate:
       info = plistlib.loads(candidate.read(f"{App.name}.app/Contents/Info.plist"))
@@ -303,7 +313,7 @@ def run(args, output, work):
   archive, facts = take(args, work)
   with shared.session(args.wait, output, facts) as (vm, report):
     app = App(vm)
-    keep(vm, app, archive)
+    keep(report, vm, app, archive)
     previous(report, vm, app)
     install(report, vm, app)
     report.check("open", "first open through Finder", lambda: open_past_gatekeeper(vm, app), ["install"])
@@ -317,7 +327,7 @@ def run(args, output, work):
     report.check("restart", "restart of macOS and login", lambda: restart(vm, app), ["update"])
     report.check("authorize-restart", WORKS + " after the restart", app.confirm, ["restart", "authorize-update"])
     report.check("uninstall", "uninstall with Homebrew", lambda: uninstall(vm, app), ["install"])
-    report.check("again", "the tested version is installed again", lambda: put_back(vm, app, archive), ["previous"])
+    report.check("again", "the tested version is installed again", lambda: put_back(vm, app, archive), ground())
   code = finish(report, output, STEPS)
   result = next(word for word, number in CODES.items() if number == code)
   rows = [{"function": item["title"], "result": item["result"], "checks": [item["id"]]} for item in report.items]
@@ -333,7 +343,7 @@ def open_for_person(args, output, work):
   archive, facts = take(args, work)
   with shared.session(args.wait, output, facts, window=True, hold=True) as (vm, report):
     app = App(vm)
-    keep(vm, app, archive)
+    keep(report, vm, app, archive)
     update = archive if App.asks_after_update else None
     there = first_start(report, vm, app, None if update else archive)
     if update:
@@ -388,7 +398,7 @@ def prepare(args, output, work):
   limit = shared.LIMIT + (len(App.PERMISSIONS) + 1) * shared.PERSON
   with shared.session(args.wait, output, facts, window=True, seconds=limit) as (vm, report):
     app = App(vm)
-    keep(vm, app, archive)
+    keep(report, vm, app, archive)
     there = first_start(report, vm, app, archive)
     report.check("authorize", WORKS, app.ask_person if App.PERMISSIONS else app.authorize, [there])
     report.check("login", "Launch at Login", lambda: approve_login(vm, app), [there])
