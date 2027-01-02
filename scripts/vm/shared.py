@@ -64,10 +64,10 @@ for name, app in json.loads(sys.argv[1]).items():
 
   # The app itself too: its code hash stays when somebody changes a resource.
   for folder in (os.path.join(home, "Application Support", app["bundle"]), os.path.join(home, "Application Support", name), app["path"]):
-    for top, _, names in os.walk(folder, onerror=refused):
-      for item in names:
-        path = os.path.join(top, item)
-        files[path] = os.readlink(path) if os.path.islink(path) else digest(open(path, "rb").read())
+    for top, folders, names in os.walk(folder, onerror=refused):
+      for path in [os.path.join(top, item) for item in folders + names]:
+        what = os.readlink(path) if os.path.islink(path) else "" if os.path.isdir(path) else digest(open(path, "rb").read())
+        files[path] = [os.lstat(path).st_mode, what]
   question = "select service, auth_value, hex(csreq) from access where client = '" + app["bundle"] + "' order by 1"
   allowed = [run("sudo", "-n", "sqlite3", "-readonly", top + "/Application Support/com.apple.TCC/TCC.db", question).decode()
              for top in ("/Library", home)]

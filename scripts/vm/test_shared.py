@@ -590,7 +590,7 @@ class LookTest(unittest.TestCase):
     self.folder = Path(tempfile.mkdtemp())
     self.addCleanup(shutil.rmtree, self.folder)
 
-  def guest(self, tools, resource="a"):
+  def guest(self, tools, resource="a", link="Resources"):
     """Runs the program of the guest with made-up tools of macOS."""
     folder = self.folder / "home"
     folder.mkdir()
@@ -604,6 +604,7 @@ class LookTest(unittest.TestCase):
       (contents / "Resources").mkdir()
       (contents / "Resources/a").write_text(resource)
       (contents / "Resources/link").symlink_to("nowhere")
+      (contents / "Current").symlink_to(link)
       apps = {"One": {**MEMBERS["One"], "path": str(contents.parent)}}
       return subprocess.run([sys.executable, "-c", shared.LOOK, json.dumps(apps)], capture_output=True, text=True,
                             env={"PATH": f"{folder}:/usr/bin:/bin", "HOME": str(folder)})
@@ -619,8 +620,9 @@ class LookTest(unittest.TestCase):
     other = json.loads(self.guest({**TOOLS, "sudo": SUDO % ("disabled", "one")}).stdout)["One"]
     self.assertEqual([part for part in result if result[part] != other[part]], ["start at login"])
     # The code hash does not know of it, and a seal that was broken before stays broken.
-    other = json.loads(self.guest(TOOLS, resource="b").stdout)["One"]
-    self.assertEqual([part for part in result if result[part] != other[part]], ["files"])
+    for change in ({"resource": "b"}, {"link": "."}):
+      other = json.loads(self.guest(TOOLS, **change).stdout)["One"]
+      self.assertEqual([part for part in result if result[part] != other[part]], ["files"])
 
   def test_a_tool_that_does_not_work_is_no_answer(self):
     for name in ("codesign", "defaults", "sudo"):
