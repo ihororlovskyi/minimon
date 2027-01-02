@@ -1,6 +1,5 @@
 """Checks of the queue of the shared VM. They need no VM: python3 scripts/vm/test_shared.py"""
 import contextlib
-import fcntl
 import io
 import json
 import os
@@ -243,22 +242,11 @@ class RecoverTest(Machines):
     shared.recover()
     self.assertEqual(self.commands, [])
 
-  def test_an_app_of_its_own_is_noted_while_the_turn_lasts(self):
-    """Tart with sound is no child of the job. Its process is noted by a helper that outlives the job and holds the turn."""
-    name, note = f"vm-{os.getpid()}", self.folder / "vm.json"
-    with open(self.folder / "lock", "w") as lock:
-      fcntl.flock(lock, fcntl.LOCK_EX)
-      helper = subprocess.Popen(["/bin/sh", "-c", shared.FIND, "sh", name, str(note)], pass_fds=[lock.fileno()])
-      self.addCleanup(lambda: helper.poll() is None and (helper.kill(), helper.wait()))
-    with open(self.folder / "lock", "w") as lock:
-      with self.assertRaises(BlockingIOError):
-        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-      started = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)", "/x/tart", "run", "--option", name])
-      self.addCleanup(lambda: (started.kill(), started.wait()))
-      self.assertEqual(helper.wait(timeout=20), 0)
-      noted = json.loads(note.read_text())
-      self.assertEqual((noted["pid"], shared.alive(noted)), (started.pid, True))
-      fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+  def test_a_vm_that_no_job_noted_is_left_alone(self):
+    """A job with sound can die before its note. A VM that a person started looks the same."""
+    self.kept("running")
+    shared.write("state.json", {"app": "One", "job": DEAD})
+    self.refused()
 
   def test_the_app_of_a_dead_job_of_the_first_form_is_known(self):
     self.kept()
@@ -522,7 +510,9 @@ class SessionTest(Machines):
       vm.tested, vm.put_back = "v0.0.9, commit abc, code c0de", mock.Mock()
       self.vm = vm
     found = iter([None, "v0.0.9, commit abc, code c0de"])
-    with mock.patch.object(shared, "there", lambda _: next(found)), mock.patch.object(tartvm, "free_disk", lambda: 0):
+    full = mock.Mock(side_effect=OSError("No space left on device"))
+    with mock.patch.object(shared, "there", lambda _: next(found)), mock.patch.object(tartvm, "free_disk", lambda: 0), \
+         mock.patch.object(tartvm.Report, "save", full):
       report = self.session(body)
     self.vm.put_back.assert_called_once()
     self.assertEqual((report.result("stays"), report.result("others")), ("passed", "skipped"))

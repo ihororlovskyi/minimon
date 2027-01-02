@@ -170,8 +170,8 @@ class VM:
     if self.run("id -un").text != username():
       raise Refused(f"the guest is logged in as another user than TART_USERNAME of .env/.env, or {self.name} is made from another image")
 
-  # What a subclass puts before the command of Tart, and whether macOS starts Tart as an app of its own instead.
-  starter, by_macos = (), False
+  # What a subclass puts before the command of Tart.
+  starter = ()
 
   def launch(self, options):
     log = open(self.output / "tart.log", "ab")
@@ -380,7 +380,11 @@ class Report:
           item["detail"] += f" (no evidence: {second})"
     item["seconds"] = round(time.monotonic() - started, 1)
     self.items.append(item)
-    self.save()
+    try:
+      self.save()
+    except OSError as reason:
+      # What is left to do in the VM must not depend on it. The next check writes the whole report again, and at the end it has to work.
+      print(f"The report cannot be written: {reason}", flush=True)
     print(f"{item['result'].upper():8}{name}: {title}" + (f" - {item['detail'].splitlines()[0]}" if item["detail"] else ""), flush=True)
     return item["result"] == "passed"
 
