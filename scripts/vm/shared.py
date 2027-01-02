@@ -19,7 +19,7 @@ import subprocess
 import time
 
 from app import App
-from tartvm import Busy, Failed, Refused, Report, VM, check_host, disk_image, machines, tart, wait_for_slot
+from tartvm import Busy, Failed, Refused, Report, Skipped, VM, check_host, disk_image, machines, tart, wait_for_slot
 import tartvm
 
 HERE = Path(__file__).resolve().parent
@@ -27,10 +27,13 @@ NAME = "apps-shared"
 # Every repository with an app in the VM uses this folder, so the names and the form of its files are a contract.
 FOLDER = Path.home() / "Library/Application Support/Tart VM Queue" / NAME
 CONTRACT = 2
+SETTLE = 2
 # A job that hangs would hold the turn for ever.
 LIMIT = 2 * 60 * 60
 # How long a job waits for each answer of a person.
 PERSON = 60 * 60
+# How long the tested version may take to come back when a job ended without it.
+RETURN = 15 * 60
 # What an app is to macOS. Runs in the guest, only reads, and gives hashes in place of values.
 LOOK = '''import hashlib, json, os, plistlib, re, subprocess, sys
 home, result = os.path.expanduser("~/Library"), {}
@@ -157,6 +160,22 @@ def describe(name):
   return f"{ticket.get('app', 'a job that just ended')} (process {ticket.get('pid', '?')}, {ticket.get('folder', '?')})"
 
 
+def ticket():
+  name = f"tickets/{time.time_ns()}-{os.getpid()}.json"
+  write(name, {"app": App.name, "folder": str(HERE.parent.parent), "contract": CONTRACT, **process(os.getpid())})
+  return name
+
+
+def only_this_form():
+  """Runners of the first form would put an old copy in place of the VM and its tested versions. They refuse the new number, but one
+  that read the old number before waits in the queue and does not look again."""
+  if read("contract.json") != CONTRACT:
+    write("contract.json", CONTRACT)
+    # Time for one that read the old number just now to show its ticket.
+    time.sleep(SETTLE)
+  return all((read(name) or {"contract": CONTRACT}).get("contract") == CONTRACT for name in tickets())
+
+
 @contextmanager
 def turn(minutes):
   """One job at a time, in the order they came. The lock ends with its process, so a crash blocks nobody."""
@@ -164,8 +183,7 @@ def turn(minutes):
   contract = read("contract.json")
   if contract not in (None, 1, CONTRACT):
     raise Refused(f"the queue in {FOLDER} has the form {contract}, this copy of the runner knows {CONTRACT}")
-  mine = f"tickets/{time.time_ns()}-{os.getpid()}.json"
-  write(mine, {"app": App.name, "folder": str(HERE.parent.parent), **process(os.getpid())})
+  mine = ticket()
   deadline, shown = time.monotonic() + minutes * 60, None
   try:
     with open(FOLDER / "lock", "w") as lock:
@@ -174,9 +192,15 @@ def turn(minutes):
         if first == mine:
           try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            # A clone that outlives its job keeps the turn until it is done.
-            tartvm.handed = (lock.fileno(),)
-            break
+            if only_this_form():
+              # A clone that outlives its job keeps the turn until it is done.
+              tartvm.handed = (lock.fileno(),)
+              break
+            # Those of the first form finish before anything new is in the VM.
+            fcntl.flock(lock, fcntl.LOCK_UN)
+            forget(mine)
+            mine = ticket()
+            continue
           except BlockingIOError:
             pass
         if time.monotonic() >= deadline:
@@ -185,8 +209,6 @@ def turn(minutes):
           print(f"Waiting up to {minutes:g} min for the turn: {describe(first)} is first", flush=True)
           shown = first
         time.sleep(1)
-      # Runners of the first form would put an old copy in place of the VM and its tested versions. They refuse this number.
-      write("contract.json", CONTRACT)
       yield
   finally:
     tartvm.handed = ()
@@ -280,6 +302,8 @@ class SharedVM(VM):
     self.name, self.launched = NAME, False
     # The other apps that ran at the start, and those of them that ended since then.
     self.others, self.ended = {}, set()
+    # The version that has to be there at the end, as "version, commit", and how it gets there. Without a name any version is good.
+    self.tested, self.put_back = None, None
 
   def clone(self):
     if not own(machines()):
@@ -383,10 +407,22 @@ def about():
 
 
 def note_others(report, vm, others, before):
+  broken = [name for name, item in others.items() if "unfinished" in item and not readable(vm, name, item)]
+  for name in broken:
+    # Its own job was broken off in the middle of an installation. There is nothing to compare, and its next job replaces it.
+    del others[name]
   vm.watch(others)
   before.update(look(vm, others))
-  report.facts["other apps in the VM"] = ", ".join(f"{name} {item['version']}" for name, item in before.items()) or "none"
+  names = [f"{name} {item['version']}" for name, item in before.items()] + [f"{name} (its last job was broken off)" for name in broken]
+  report.facts["other apps in the VM"] = ", ".join(names) or "none"
   return report.facts["other apps in the VM"]
+
+
+def readable(vm, name, item):
+  try:
+    return bool(look(vm, {name: item}))
+  except (Failed, ValueError):
+    return False
 
 
 def unchanged(vm, others, before):
@@ -403,12 +439,31 @@ def unchanged(vm, others, before):
   return f"{', '.join(others)}: the same code, settings, files, permissions and start at login"
 
 
+def there(vm):
+  """The version and commit of this app in the VM, or nothing."""
+  known = vm.run(f"plutil -convert xml1 -o - '{about()['path']}/Contents/Info.plist'", check=False)
+  if known.returncode:
+    return None
+  info = plistlib.loads(known.stdout)
+  prerelease = "-" + info["AppPrerelease"] if "AppPrerelease" in info else ""
+  return f"v{info['CFBundleShortVersionString']}{prerelease}, commit {info.get('AppCommit', 'unknown')}"
+
+
 def stays(report, vm):
-  """Whatever the checks said, this version is in the VM for the next job and for a presentation."""
-  info = plistlib.loads(vm.run(f"plutil -convert xml1 -o - '{about()['path']}/Contents/Info.plist'").stdout)
-  report.facts["stays in the VM"] = f"{info['CFBundleShortVersionString']}, commit {info.get('AppCommit', 'unknown')}"
-  write("members.json", {**(read("members.json") or {}), App.name: about()})
-  return report.facts["stays in the VM"]
+  """Whatever the checks said, the tested version is in the VM for the next job and for a presentation."""
+  found, back = there(vm), ""
+  if vm.put_back and (not found or vm.tested not in (None, found)):
+    vm.put_back()
+    found, back = there(vm), ", installed again at the end"
+  if not found or vm.tested not in (None, found):
+    raise Failed(f"{found or 'nothing'} is in the VM")
+  report.facts["stays in the VM"] = found
+  write("members.json", {**(read("members.json") or {}), App.name: {**about(), "version": found}})
+  return found + back
+
+
+def not_compared():
+  raise Skipped("a person worked in the window, and after that nobody compared the other apps")
 
 
 def until_closed(vm):
@@ -428,6 +483,7 @@ def session(wait, output, facts, window=False, hold=False, seconds=LIMIT):
       wait_for_slot(wait)
     facts["started"] = time.strftime("%Y-%m-%d %H:%M:%S %z")
     facts["host"] = json.dumps(check_host(NAME))
+    facts["apart, not tested here"] = "; ".join(App.apart)
     members = read("members.json") or {}
     others, before = {name: item for name, item in members.items() if name != App.name}, {}
     base = App.window_vm if window else VM
@@ -437,16 +493,19 @@ def session(wait, output, facts, window=False, hold=False, seconds=LIMIT):
       with limited(report, seconds):
         vm.start()
         report.vm = vm
-        # The job replaces this app. Until it is there again nobody may look for it.
-        write("members.json", others)
+        # Until this job ends well nobody knows whether the app is whole.
+        write("members.json", {**members, App.name: {**about(), "unfinished": True}})
         facts["macOS"] = vm.run("sw_vers -productVersion").text
         report.check("others-before", "the other apps, before", lambda: note_others(report, vm, others, before))
         yield vm, report
+      # Also after a job that took too long.
+      with limited(report, RETURN):
         report.check("stays", "the tested version stays in the VM", lambda: stays(report, vm))
         report.check("others", "the other apps stay as they were", lambda: unchanged(vm, others, before), ["others-before"])
       if hold and not report.counts()["failed"]:
         report.vm = None
         until_closed(vm)
+        report.check("others-window", "the other apps after the window was open", not_compared)
     finally:
       report.vm = None
       vm.close()
@@ -458,7 +517,9 @@ def status():
     print(f"{NAME}: " + (known[NAME]["State"] if own(known) else "not there"))
   except Refused as reason:
     print(f"{NAME}: {reason}")
-  print("apps: " + (", ".join(read("members.json") or {}) or "none"))
+  apps = [f"{name} {'(its last job did not end)' if 'unfinished' in item else item.get('version', '')}".strip()
+          for name, item in (read("members.json") or {}).items()]
+  print("apps: " + (", ".join(apps) or "none"))
   if state:
     print(f"state: a job of {state['app']} " + ("works" if alive(state["job"]) else "died, the next job cleans up"))
   for name in tickets():

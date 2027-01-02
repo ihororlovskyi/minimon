@@ -29,6 +29,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import zipfile
 
 sys.dont_write_bytecode = True
 from account import OLDER, PASSWORD, USERNAME, username  # noqa: E402
@@ -255,6 +256,15 @@ def put_back(vm, app, archive):
 # Commands
 
 
+def keep(vm, app, archive):
+  """What has to be in the VM at the end, also after a job that was cut short."""
+  vm.put_back = lambda: put_back(vm, app, archive)
+  if archive:
+    with zipfile.ZipFile(archive) as candidate:
+      info = plistlib.loads(candidate.read(f"{App.name}.app/Contents/Info.plist"))
+    vm.tested = "{}, commit {}".format(*identity(info))
+
+
 def take(args, work):
   """The candidate and what the report says about it, before the job has its turn."""
   if not args.candidate:
@@ -293,6 +303,7 @@ def run(args, output, work):
   archive, facts = take(args, work)
   with shared.session(args.wait, output, facts) as (vm, report):
     app = App(vm)
+    keep(vm, app, archive)
     previous(report, vm, app)
     install(report, vm, app)
     report.check("open", "first open through Finder", lambda: open_past_gatekeeper(vm, app), ["install"])
@@ -306,7 +317,7 @@ def run(args, output, work):
     report.check("restart", "restart of macOS and login", lambda: restart(vm, app), ["update"])
     report.check("authorize-restart", WORKS + " after the restart", app.confirm, ["restart", "authorize-update"])
     report.check("uninstall", "uninstall with Homebrew", lambda: uninstall(vm, app), ["install"])
-    report.check("again", "the tested version is installed again", lambda: put_back(vm, app, archive), ["uninstall"])
+    report.check("again", "the tested version is installed again", lambda: put_back(vm, app, archive), ["previous"])
   code = finish(report, output, STEPS)
   result = next(word for word, number in CODES.items() if number == code)
   rows = [{"function": item["title"], "result": item["result"], "checks": [item["id"]]} for item in report.items]
@@ -322,7 +333,13 @@ def open_for_person(args, output, work):
   archive, facts = take(args, work)
   with shared.session(args.wait, output, facts, window=True, hold=True) as (vm, report):
     app = App(vm)
-    there = first_start(report, vm, app, archive)
+    keep(vm, app, archive)
+    update = archive if App.asks_after_update else None
+    there = first_start(report, vm, app, None if update else archive)
+    if update:
+      report.check("authorize", WORKS, app.authorize, [there])
+      there = "update"
+      report.check(there, "a new build replaces it", lambda: install_candidate(vm, app, update), ["authorize"])
     report.check("login", "Launch at Login", lambda: login_for_person(vm, app), [there])
     report.check("question", "the question of macOS", app.for_person, [there])
     # System Settings has one window. for_person() is skipped only when a question is open, and one about a permission is there.
@@ -371,6 +388,7 @@ def prepare(args, output, work):
   limit = shared.LIMIT + (len(App.PERMISSIONS) + 1) * shared.PERSON
   with shared.session(args.wait, output, facts, window=True, seconds=limit) as (vm, report):
     app = App(vm)
+    keep(vm, app, archive)
     there = first_start(report, vm, app, archive)
     report.check("authorize", WORKS, app.ask_person if App.PERMISSIONS else app.authorize, [there])
     report.check("login", "Launch at Login", lambda: approve_login(vm, app), [there])

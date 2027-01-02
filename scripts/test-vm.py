@@ -388,6 +388,7 @@ def ready(app):
 
 
 def test(report, vm, app, archive):
+  vmtest.keep(vm, app, archive)
   vmtest.previous(report, vm, app)
   vmtest.install(report, vm, app, archive)
   report.check("ready", "the icon shows readings", lambda: ready(app), ["install"])

@@ -11,6 +11,7 @@ import tempfile
 import time
 import unittest
 from unittest import mock
+import zipfile
 
 sys.dont_write_bytecode = True
 import account
@@ -263,7 +264,7 @@ class RulesTest(unittest.TestCase):
 
 class Jobs(unittest.TestCase):
   """Whole commands with a made-up VM and app."""
-  shown, archive = (), None
+  shown, archive, asks_after_update = (), None, False
 
   def job(self, command, app, vm=None, **changes):
     """Returns the exit code, the report and what was done, in its order. `changes` are functions of vmtest."""
@@ -285,15 +286,17 @@ class Jobs(unittest.TestCase):
         reason = changes.get(name)
 
         def act(*_):
-          order.append(name)
+          if name != "keep":
+            order.append(name)
           if reason:
             raise reason
           return name
         return act
 
       steps = ("remove_previous", "block_hosts", "install_release", "install_candidate", "open_past_gatekeeper", "rebuild", "restart",
-               "uninstall", "login_page")
-      kind = mock.Mock(return_value=app, hosts=(), PERMISSIONS=app.PERMISSIONS, apart=())
+               "uninstall", "login_page", "keep")
+      kind = mock.Mock(return_value=app, hosts=(), PERMISSIONS=app.PERMISSIONS, apart=(),
+                       asks_after_update=self.asks_after_update)
       kind.name = "App"
       archive = (self.archive, {"candidate version": "v2"}) if self.archive else (None, {})
       with mock.patch.object(vmtest.shared, "session", session), mock.patch.object(vmtest, "take", return_value=archive), \
@@ -316,6 +319,13 @@ class WindowTest(Jobs):
     code, _, order = self.job(vmtest.open_for_person, self.app())
     self.assertEqual((code, self.options), (0, {"window": True, "hold": True}))
     self.assertEqual(order, ["remove_previous", "install_candidate"])
+
+  def test_a_question_about_an_update_needs_the_version_before_it(self):
+    self.archive, self.asks_after_update = "candidate.zip", True
+    app = self.app()
+    code, _, order = self.job(vmtest.open_for_person, app)
+    self.assertEqual((code, order), (0, ["remove_previous", "install_release", "open_past_gatekeeper", "install_candidate"]))
+    app.authorize.assert_called_once()
 
   def test_open_leaves_the_questions_of_macos_to_the_person(self):
     self.shown, self.archive = ["Approval Required"], "candidate.zip"
@@ -430,6 +440,19 @@ class RunTest(Jobs):
     self.run_with()
     self.assertEqual(self.order, ["remove_previous", "install_release", "open_past_gatekeeper", "install_candidate", "restart",
                                   "uninstall", "install_candidate"])
+
+  def test_it_comes_back_also_after_a_failed_uninstall(self):
+    code, _ = self.run_with(uninstall=tartvm.Failed("brew"))
+    self.assertEqual((code, self.order[-2:]), (1, ["install_release", "open_past_gatekeeper"]))
+
+  def test_the_version_that_has_to_stay_is_the_one_of_the_archive(self):
+    with tempfile.TemporaryDirectory() as folder:
+      archive, vm = Path(folder) / "x.zip", mock.Mock(tested=None)
+      info = {"CFBundleShortVersionString": "0.0.9", "AppPrerelease": "rc1", "AppCommit": "abc"}
+      with zipfile.ZipFile(archive, "w") as file:
+        file.writestr(f"{App.name}.app/Contents/Info.plist", plistlib.dumps(info))
+      vmtest.keep(vm, mock.Mock(), archive)
+    self.assertEqual(vm.tested, "v0.0.9-rc1, commit abc")
 
   def test_nothing_is_installed_over_a_version_that_did_not_go(self):
     code, _ = self.run_with(remove_previous=tartvm.Failed("still there"))

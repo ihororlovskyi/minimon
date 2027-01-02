@@ -33,6 +33,8 @@ class App:
   PERMISSIONS = ()
   # Settings that the app writes by itself: another app of the shared VM may not count that as a change.
   own_settings = ()
+  # Whether macOS has a question for a person only when a new build replaces one that was used.
+  asks_after_update = False
 
   def __init__(self, vm):
     self.vm = vm
