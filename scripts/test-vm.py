@@ -1,24 +1,23 @@
 #!/usr/bin/env python3
-"""Tests what MiniMon does, in a disposable macOS VM: compares its readings with macOS and changes its settings.
+"""Tests what MiniMon does, in the macOS VM apps-shared: compares its readings with macOS and changes its settings.
 
-  scripts/test-vm.py [--candidate WHAT] [--template NAME]
+  scripts/test-vm.py [--candidate WHAT] [--wait MINUTES]
 
-WHAT is a commit, a MiniMon.app or its ZIP; without it the last commit is built. Usually started by
+WHAT is a commit, a MiniMon.app or its ZIP; without it the last commit is built. It replaces the version in the VM and stays there. Usually started by
 `scripts/vm-test.sh functional`, which judges the report. Results go to build/vm/<time>-functional. Exit code: 0
 everything passed, 1 a check failed, 2 nothing was started, 3 nothing failed but some checks could not run.
 """
 import argparse
 from pathlib import Path
 import re
-import shutil
 import signal
 import subprocess
 import sys
-import tempfile
 import time
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent / "vm"))
+import shared  # noqa: E402
 from tartvm import Failed, GUEST_DIR, Refused, Skipped  # noqa: E402
 import vmtest  # noqa: E402
 
@@ -389,7 +388,8 @@ def ready(app):
 
 
 def test(report, vm, app, archive):
-  report.check("install", "the candidate", lambda: vmtest.install_candidate(vm, app, archive))
+  vmtest.previous(report, vm, app)
+  vmtest.install(report, vm, app, archive)
   report.check("ready", "the icon shows readings", lambda: ready(app), ["install"])
   for name, title, body in (
     ("cpu", "CPU under load", cpu),
@@ -410,32 +410,21 @@ def test(report, vm, app, archive):
     report.check(name, title, lambda: body(app), ["ready"])
 
 
+def run(args, output, work):
+  if Path(args.candidate).suffix not in (".app", ".zip"):
+    args.candidate = build(args.candidate, work)
+  archive, facts = vmtest.take(args, work)
+  with shared.session(args.wait, output, facts) as (vm, report):
+    test(report, vm, vmtest.App(vm), archive)
+  return vmtest.finish(report, output, ("others-before", "previous", "stays", "others"))
+
+
 def main():
   parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
   parser.add_argument("--candidate", default="HEAD", metavar="WHAT", help="a commit, an .app or its ZIP")
-  parser.add_argument("--template", default=vmtest.App.template, metavar="NAME", help="the clean VM, only ever cloned")
-  args = parser.parse_args()
-  args.profile, args.wait = "clean", 0
+  parser.add_argument("--wait", type=float, default=0, metavar="MINUTES", help="wait for the turn, and while another VM runs")
   signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
-  output = ROOT / "build/vm" / time.strftime("%Y%m%d-%H%M%S-functional")
-  output.mkdir(parents=True)
-  work = Path(tempfile.mkdtemp(prefix="vmtest."))
-  try:
-    vmtest.check_host(args.template)
-    if Path(args.candidate).suffix not in (".app", ".zip"):
-      args.candidate = build(args.candidate, work)
-    vm, app, report, archive, template = vmtest.start(args, output, work)
-    with vmtest.disposable(vm, report, template):
-      test(report, vm, app, archive)
-    return vmtest.finish(report, output)
-  except Refused as reason:
-    print(f"Not started: {reason}", file=sys.stderr)
-    if not any(output.iterdir()):
-      output.rmdir()
-    return 2
-  finally:
-    shutil.rmtree(work, ignore_errors=True)
-    shutil.rmtree(output / ".tools", ignore_errors=True)
+  return vmtest.job(run, parser.parse_args(), "functional")
 
 
 if __name__ == "__main__":

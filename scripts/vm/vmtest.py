@@ -1,18 +1,19 @@
 #!/usr/bin/env python3
-"""Tests the app of this repository in a disposable macOS VM.
+"""Tests the app of this repository in the macOS VM `apps-shared`, which it shares with other apps.
 
-  setup [--download]      once on a new Mac: the clean VM, and what is still missing
+  setup [--download]      once on a new Mac: the VM, and what is still missing
   doctor                  what is ready on this Mac; starts nothing
+  status                  which apps are in the VM, who works and who waits; starts nothing
   run [--candidate PATH]  the life cycle: install, permissions, update to PATH (an .app or its ZIP), restart, uninstall
   functional [--candidate WHAT]
                           the functions: scripts/test-vm.py, which also takes a commit
-  open [--candidate PATH] the same installation in a window, for a person; the VM stays
+  open [--candidate PATH] the app in a window, for a person; the VM runs until they shut it down
   prepare [--candidate PATH]
-                          keeps a stopped VM with the released app, or with PATH, installed and authorized. When macOS asks
-                          for an administrator, a person answers in the window of this VM, once
+                          the same, and waits until a person has answered macOS about permissions. macOS keeps the answer for
+                          builds signed with the same certificate
 
-run and open take --profile ready, which starts from the VM of prepare instead of the clean one. --wait MINUTES waits
-while two other VMs run. --template NAME takes another clean VM than the one in app.py.
+Each command that tests first removes the earlier version of this app and leaves its own in the VM. It changes no other app.
+One job and one VM at a time: --wait MINUTES waits for the turn and while another VM runs.
 
 Lifecycle PASS says nothing about the functions of the app, and Functional PASS nothing about what is listed as APART.
 
@@ -20,8 +21,6 @@ Call it through scripts/vm-test.sh. Exit code: 0 passed, 1 a check failed, 2 not
 something could not be tested.
 """
 import argparse
-from contextlib import contextmanager
-import json
 from pathlib import Path
 import plistlib
 import shutil
@@ -35,14 +34,16 @@ sys.dont_write_bytecode = True
 from account import OLDER, PASSWORD, USERNAME, username  # noqa: E402
 from app import App  # noqa: E402
 from functional import CODES, functional, save_verdict  # noqa: E402
-from tartvm import (Busy, Failed, GIB, MIN_FREE_DISK, Refused, Report, Skipped, VM, check_host, check_mac, fingerprint,  # noqa: E402
-                    free_disk, machines, tart, tart_path, wait_for_slot)
+import shared  # noqa: E402
+from tartvm import (Busy, Failed, GIB, MIN_FREE_DISK, Refused, Skipped, VM, check_mac, free_disk, machines, tart,  # noqa: E402
+                    tart_path)
 
 ROOT = Path(__file__).resolve().parent.parent.parent
-READY = f"vmtest-{App.cask}-ready"
+TAP = "ihororlovskyi/tap"
 
 # Without each of these there is no Lifecycle PASS.
-STEPS = ("install", "open", "authorize", "update", "authorize-update", "restart", "authorize-restart", "uninstall")
+STEPS = ("others-before", "previous", "install", "open", "authorize", "update", "authorize-update", "restart", "authorize-restart",
+         "uninstall", "again", "stays", "others")
 WORKS = "the app has the permissions and keys it needs"
 
 GATEKEEPER = "com.apple.coreservices.uiagent"
@@ -94,17 +95,53 @@ def installed(vm, app):
 # Checks
 
 
+def exists(vm, path):
+  """The answer has to come from the guest: a lost connection is no proof."""
+  answer = vm.run(f"if test -e '{path}'; then echo yes; else echo no; fi").text
+  if answer not in ("yes", "no"):
+    raise Failed(f"nobody knows whether {path} is there: {answer}")
+  return answer == "yes"
+
+
 def block_hosts(vm, hosts):
   for host in hosts:
-    vm.run(f"echo '127.0.0.1 {host}' | sudo -n tee -a /etc/hosts >/dev/null")
+    vm.run(f"grep -qxF '127.0.0.1 {host}' /etc/hosts || echo '127.0.0.1 {host}' | sudo -n tee -a /etc/hosts >/dev/null")
   vm.run("sudo -n dscacheutil -flushcache")
-  return ", ".join(hosts) + " lead nowhere"
+  return ", ".join(hosts) + " never lead out of the VM"
+
+
+def tap(vm):
+  """The casks as they are published. A test of an update writes into one of them, and the VM keeps what an earlier job left."""
+  vm.run(f"brew tap {TAP} && cd \"$(brew --repository {TAP})\" && git fetch -q origin && git reset -q --hard origin/HEAD && "
+         f"brew trust --cask {TAP}/{App.cask}", timeout=180)
+
+
+def remove_previous(report, vm, app):
+  """The version of an earlier job goes with its settings. Permissions of macOS stay: they belong to the signature of the app."""
+  was = "none"
+  if exists(vm, app.path):
+    try:
+      was = installed(vm, app)
+    except (Failed, KeyError, ValueError):
+      # An installation that was broken off goes too.
+      was = "an app without a readable version"
+  report.facts["version before"] = was
+  app.quit()
+  if exists(vm, f"/opt/homebrew/Caskroom/{App.cask}"):
+    tap(vm)
+    vm.run(f"HOMEBREW_NO_AUTO_UPDATE=1 brew uninstall --zap --force --cask {TAP}/{App.cask}", timeout=180)
+  vm.run(f"rm -rf '{app.path}'; defaults delete {App.bundle} 2>/dev/null; true")
+  app.forget()
+  if exists(vm, app.path):
+    raise Failed(f"{was} is still there")
+  # macOS keeps settings in memory and can forget them a moment after their file is gone.
+  vm.wait_for("no settings", lambda: vm.run(f"defaults read {App.bundle}", check=False).returncode == 1, 10)
+  return f"{was} removed" if was != "none" else "no earlier version"
 
 
 def install_release(vm, app):
-  cask = "ihororlovskyi/tap/" + app.cask
-  vm.run(f"brew tap ihororlovskyi/tap && brew trust --cask {cask}", timeout=180)
-  vm.run(f"brew install --cask {cask}", timeout=600)
+  tap(vm)
+  vm.run(f"brew install --cask {TAP}/{App.cask}", timeout=600)
   vm.run(f"codesign --verify --deep --strict '{app.path}'")
   return installed(vm, app)
 
@@ -112,7 +149,7 @@ def install_release(vm, app):
 def open_past_gatekeeper(vm, app):
   """The way of a user: Open in the context menu of Finder, then Open in the warning."""
   if vm.run("spctl --status").text != "assessments enabled":
-    raise Failed("Gatekeeper is off in the template")
+    raise Failed("Gatekeeper is off in the VM")
   vm.run(f"open -R '{app.path}'")
   vm.wait_element("com.apple.finder", "AXImage", app.name)
   time.sleep(1.5)
@@ -120,9 +157,14 @@ def open_past_gatekeeper(vm, app):
   item = vm.wait_for("Open in the context menu", lambda: next(
     (item for item in vm.elements("com.apple.finder") if item.get("id") == "cmdOpen:" and item["w"] > 0), None))
   vm.ui("click", item["x"] + item["w"] // 2, item["y"] + item["h"] // 2)
-  vm.press(GATEKEEPER, "AXButton", "Open")
+  # macOS remembers a build that was opened in this VM before.
+  warning = lambda: vm.element(GATEKEEPER, "AXButton", "Open")
+  vm.wait_for("the warning or the app", lambda: warning() or app.running(), 30)
+  asked = bool(warning())
+  if asked:
+    vm.press(GATEKEEPER, "AXButton", "Open")
   vm.wait_for("the app runs", app.running)
-  return "Gatekeeper is on, the first open goes through its warning"
+  return "Gatekeeper is on, " + ("the first open goes through its warning" if asked else "and knows this build from an earlier job")
 
 
 def install_candidate(vm, app, archive):
@@ -177,83 +219,50 @@ def restart(vm, app):
   return "restarted, logged in, the app started by itself"
 
 
-def needs_brew(vm, app):
-  """The VM of `prepare --candidate` got the app from an archive, so Homebrew has nothing to remove there."""
-  if vm.run(f"test -d /opt/homebrew/Caskroom/{app.cask}", check=False).returncode == 1:
-    raise Skipped("the app of the ready VM did not come from Homebrew. The clean profile tests this")
-
-
 def uninstall(vm, app):
   app.quit()
-  vm.run(f"HOMEBREW_NO_AUTO_UPDATE=1 brew uninstall --zap --cask ihororlovskyi/tap/{app.cask}", timeout=180)
-  # The answer has to come from the guest: a lost connection is no proof.
-  vm.run(f"test ! -e '{app.path}'")
+  vm.run(f"HOMEBREW_NO_AUTO_UPDATE=1 brew uninstall --zap --cask {TAP}/{App.cask}", timeout=180)
+  if exists(vm, app.path):
+    raise Failed("the app is still there")
   return "removed"
 
 
-def first_install(report, vm, app, candidate=None, authorize=None):
-  """The released app, or a candidate, in the clean VM, up to the point where it may do its work."""
-  if app.hosts:
-    report.check("hosts", "no way to the real service", lambda: block_hosts(vm, app.hosts))
-  needs = ["hosts"] if app.hosts else []
-  if candidate:
-    report.check("install", "the candidate", lambda: install_candidate(vm, app, candidate), needs)
-  else:
-    report.check("install", "released version from Homebrew", lambda: install_release(vm, app), needs)
-    report.check("open", "first open through Finder", lambda: open_past_gatekeeper(vm, app), ["install"])
-  report.check("authorize", WORKS, authorize or app.authorize, ["install" if candidate else "open"])
+def install(report, vm, app, archive=None):
+  """The released app the way a user gets it, or a candidate."""
+  title, body = "released version from Homebrew", lambda: install_release(vm, app)
+  if archive:
+    title, body = "the candidate", lambda: install_candidate(vm, app, archive)
+  report.check("install", title, body, ["previous", *(["hosts"] if App.hosts else [])])
 
 
-def from_ready(report, vm, app):
-  """A clone of the VM of `prepare`: nothing is installed or allowed again."""
-  report.check("installed", "the app is installed already", lambda: installed(vm, app))
-  report.check("authorize", WORKS + ", kept by the clone", app.confirm, ["installed"])
+def previous(report, vm, app):
+  report.check("previous", "the earlier version goes first", lambda: remove_previous(report, vm, app))
+  if App.hosts:
+    report.check("hosts", "no way to the real service", lambda: block_hosts(vm, App.hosts))
 
 
-def not_in_ready():
-  raise Skipped("the ready VM holds the app already. Only the clean profile tests this")
-
-
-def update(report, vm, app, archive, needs):
-  report.check("update", "a new build replaces it",
-               lambda: install_candidate(vm, app, archive) if archive else rebuild(vm, app), [needs])
-  report.check("authorize-update", WORKS + " after the update", app.new_build, ["update"])
+def put_back(vm, app, archive):
+  """After the uninstall the tested version comes back, because it stays in the VM."""
+  if archive:
+    text = install_candidate(vm, app, archive)
+    app.open()
+    return text
+  text = install_release(vm, app)
+  open_past_gatekeeper(vm, app)
+  return text
 
 
 # Commands
 
 
-def start(args, output, work, window=False, name=None):
-  template = READY if args.profile == "ready" else args.template
-  if args.profile == "ready" and template not in machines():
-    raise Refused(f"no VM {template}. Make it once: scripts/vm-test.sh prepare")
-  archive, info = unpack(args.candidate, work) if args.candidate else (None, None)
-  if args.wait:
-    wait_for_slot(args.wait)
-  host = check_host(template)
-  facts = {"app": App.name, "profile": args.profile, "started": time.strftime("%Y-%m-%d %H:%M:%S %z"), "host": json.dumps(host)}
-  if archive:
-    facts["candidate version"], facts["candidate commit"] = identity(info)
-    facts["candidate archive sha256"] = subprocess.check_output(["shasum", "-a", "256", str(archive)]).decode().split()[0]
-  # Nobody listens to the VM of `prepare`, which has a name.
-  vm = (App.window_vm if window and not name else VM)(template, name or f"vmtest-{App.cask}-{time.strftime('%y%m%d-%H%M%S')}", output, window)
-  return vm, App(vm), Report(output, facts), archive, template
-
-
-@contextmanager
-def disposable(vm, report, template):
-  """Starts the clone and deletes it whatever happens."""
-  original = fingerprint(template)
-  try:
-    vm.start()
-    report.vm = vm
-    report.facts["macOS"] = vm.run("sw_vers -productVersion").text
-    yield
-  finally:
-    report.vm = None
-    vm.tidy()
-    report.facts["template unchanged"] = fingerprint(template) == original
-    report.facts["test clone deleted"] = not vm.created
+def take(args, work):
+  """The candidate and what the report says about it, before the job has its turn."""
+  if not args.candidate:
+    return None, {"app": App.name}
+  archive, info = unpack(args.candidate, work)
+  version, commit = identity(info)
+  return archive, {"app": App.name, "candidate version": version, "candidate commit": commit,
+                   "candidate archive sha256": subprocess.check_output(["shasum", "-a", "256", str(archive)]).decode().split()[0]}
 
 
 def note_version(report, vm, app):
@@ -271,7 +280,7 @@ def finish(report, output, steps=()):
   report.facts["finished"] = time.strftime("%Y-%m-%d %H:%M:%S %z")
   report.save()
   print(", ".join(f"{count} {name}" for name, count in report.counts().items()) + f"\n{output}/report.md")
-  if report.counts()["failed"] or False in (report.facts.get("template unchanged"), report.facts.get("test clone deleted")):
+  if report.counts()["failed"]:
     return 1
   skipped = [item["id"] for item in report.items if item["result"] == "skipped"] + missing(report, steps)
   if skipped or not report.items:
@@ -281,24 +290,23 @@ def finish(report, output, steps=()):
 
 
 def run(args, output, work):
-  vm, app, report, archive, template = start(args, output, work)
-  with disposable(vm, report, template):
-    if args.profile == "ready":
-      from_ready(report, vm, app)
-      there = "installed"
-      report.check("install", "released version from Homebrew", not_in_ready)
-      report.check("open", "first open through Finder", not_in_ready)
-    else:
-      first_install(report, vm, app)
-      there = "install"
+  archive, facts = take(args, work)
+  with shared.session(args.wait, output, facts) as (vm, report):
+    app = App(vm)
+    previous(report, vm, app)
+    install(report, vm, app)
+    report.check("open", "first open through Finder", lambda: open_past_gatekeeper(vm, app), ["install"])
+    report.check("authorize", WORKS, app.authorize, ["open"])
     if not archive:
-      report.check("version", "version and commit of the app", lambda: note_version(report, vm, app), [there])
+      report.check("version", "version and commit of the app", lambda: note_version(report, vm, app), ["install"])
     # An app that still waits for a person can be updated, started at login and removed all the same.
-    update(report, vm, app, archive, there)
+    report.check("update", "a new build replaces it",
+                 lambda: install_candidate(vm, app, archive) if archive else rebuild(vm, app), ["install"])
+    report.check("authorize-update", WORKS + " after the update", app.new_build, ["update"])
     report.check("restart", "restart of macOS and login", lambda: restart(vm, app), ["update"])
     report.check("authorize-restart", WORKS + " after the restart", app.confirm, ["restart", "authorize-update"])
-    report.check("uninstall", "uninstall with Homebrew",
-                 lambda: (args.profile == "ready" and needs_brew(vm, app)) or uninstall(vm, app), [there])
+    report.check("uninstall", "uninstall with Homebrew", lambda: uninstall(vm, app), ["install"])
+    report.check("again", "the tested version is installed again", lambda: put_back(vm, app, archive), ["uninstall"])
   code = finish(report, output, STEPS)
   result = next(word for word, number in CODES.items() if number == code)
   rows = [{"function": item["title"], "result": item["result"], "checks": [item["id"]]} for item in report.items]
@@ -311,62 +319,64 @@ def run(args, output, work):
 
 
 def open_for_person(args, output, work):
-  vm, app, report, archive, _ = start(args, output, work, window=True)
-  keep = False
-  try:
-    vm.start()
-    report.vm = vm
-    (from_ready if args.profile == "ready" else first_install)(report, vm, app)
-    there = "installed" if args.profile == "ready" else "install"
-    # The questions of macOS stay open in the window, and they are about the build the person came for.
-    build = there
-    if archive:
-      report.check("update", "the candidate replaces it", lambda: install_candidate(vm, app, archive), [there])
-      build = "update"
-    report.check("login", "Launch at Login", lambda: login_for_person(vm, app), [build])
-    if archive or App.PERMISSIONS:
-      report.check("question", "the question of macOS", app.for_person, [build])
+  archive, facts = take(args, work)
+  with shared.session(args.wait, output, facts, window=True, hold=True) as (vm, report):
+    app = App(vm)
+    there = first_start(report, vm, app, archive)
+    report.check("login", "Launch at Login", lambda: login_for_person(vm, app), [there])
+    report.check("question", "the question of macOS", app.for_person, [there])
     # System Settings has one window. for_person() is skipped only when a question is open, and one about a permission is there.
-    asked = app.PERMISSIONS and report.result("question") != "passed"
-    if report.result(build) == "passed" and report.result("login") == "skipped" and not asked:
+    asked = App.PERMISSIONS and report.result("question") != "passed"
+    if report.result("login") == "skipped" and report.result(there) == "passed" and not asked:
       report.check("page", "the place to approve Launch at Login", lambda: login_page(vm))
-    keep = report.result(there) == "passed" and not report.counts()["failed"]
-  finally:
-    report.vm = None
-    if not keep:
-      vm.destroy()
-  code = finish(report, output)
-  if keep:
-    print(f"{vm.name} is open and stays. When you are done: tart stop {vm.name} && tart delete {vm.name}")
-  return code
+  return finish(report, output)
 
 
-def shut_down(vm, app):
-  app.quit()
-  vm.shut_down()
-  vm.keep(READY)
+def first_start(report, vm, app, archive):
+  """Returns the check that has to pass before the app can be used."""
+  previous(report, vm, app)
+  install(report, vm, app, archive)
+  if archive:
+    return "install"
+  report.check("open", "first open through Finder", lambda: open_past_gatekeeper(vm, app), ["install"])
+  return "open"
+
+
+def approve_login(vm, app):
+  """When macOS wants a person to approve Launch at Login, the page for it is open until they do."""
+  try:
+    start_at_login(vm, app)
+    return "macOS asks nothing"
+  except Skipped:
+    login_page(vm)
+  print(f"The window of the VM {vm.name} shows Login Items. Switch {App.name} on there. Waiting {shared.PERSON // 60} minutes.", flush=True)
+
+  def approved():
+    app.quit()
+    try:
+      return start_at_login(vm, app) or True
+    except Skipped:
+      time.sleep(15)
+
+  try:
+    vm.wait_for("the approval", approved, shared.PERSON)
+  except Failed:
+    raise Skipped("nobody approved Launch at Login")
+  return "approved by a person"
 
 
 def prepare(args, output, work):
-  if READY in machines():
-    raise Refused(f"{READY} exists. To make a new one delete it yourself: tart delete {READY}")
-  person = bool(App.PERMISSIONS)
-  vm, app, report, archive, _ = start(args, output, work, window=person, name=READY)
-  keep = False
-  try:
-    vm.start()
-    report.vm = vm
-    first_install(report, vm, app, archive, app.ask_person if person else None)
-    report.vm = None
-    keep = report.check("keep", "the VM is shut down and kept", lambda: shut_down(vm, app), ["authorize"])
-  finally:
-    report.vm = None
-    if not keep:
-      vm.destroy()
-  code = finish(report, output)
-  if keep:
-    print(f"{READY} is ready. A test only clones it.")
-  return code
+  archive, facts = take(args, work)
+  # A person has an hour for each question, the job itself as long as any other.
+  limit = shared.LIMIT + (len(App.PERMISSIONS) + 1) * shared.PERSON
+  with shared.session(args.wait, output, facts, window=True, seconds=limit) as (vm, report):
+    app = App(vm)
+    there = first_start(report, vm, app, archive)
+    report.check("authorize", WORKS, app.ask_person if App.PERMISSIONS else app.authorize, [there])
+    report.check("login", "Launch at Login", lambda: approve_login(vm, app), [there])
+    report.check("restart", "restart of macOS and login", lambda: restart(vm, app), ["login"])
+    report.check("authorize-restart", WORKS + " after the restart", app.confirm, ["authorize", "restart"])
+  return finish(report, output)
 
 
 def setup(args):
@@ -394,6 +404,7 @@ def setup(args):
     finally:
       # Nothing to do after keep().
       vm.tidy()
+  print(shared.make(template))
   return doctor(args)
 
 
@@ -416,8 +427,8 @@ def doctor(args):
     return "swiftc"
 
   def host():
-    check_mac(args.template)
-    return f"a VM can start, {free_disk() / GIB:.0f} GiB of disk free, {MIN_FREE_DISK / GIB:.0f} needed"
+    check_mac(shared.NAME)
+    return f"{shared.NAME} can start, {free_disk() / GIB:.0f} GiB of disk free, {MIN_FREE_DISK / GIB:.0f} needed"
 
   look("Tart", tart_path)
   look("compiler", compiler)
@@ -429,45 +440,45 @@ def doctor(args):
 def main():
   parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
   commands = parser.add_subparsers(dest="command", required=True)
-  for name in ("setup", "doctor", "run", "functional", "open", "prepare"):
+  for name in ("setup", "doctor", "status", "run", "functional", "open", "prepare"):
     command = commands.add_parser(name)
-    command.add_argument("--template", default=App.template, metavar="NAME", help="the clean VM, only ever cloned")
-    command.set_defaults(candidate=None, profile="clean", wait=0)
     if name == "setup":
       command.add_argument("--download", action="store_true", help="get the image of macOS, about 30 GB")
+      command.add_argument("--template", default=App.template, metavar="NAME", help="the clean VM, only ever cloned")
     if name in ("run", "functional", "open", "prepare"):
-      command.add_argument("--wait", type=float, metavar="MINUTES", help="wait while two other VMs run")
-    if name in ("run", "open", "prepare"):
-      command.add_argument("--candidate", metavar="PATH", help="an .app or its ZIP")
-    if name in ("run", "open"):
-      command.add_argument("--profile", choices=["clean", "ready"])
-    if name == "functional":
-      command.add_argument("--candidate", metavar="WHAT", help="a commit, an .app or its ZIP; without it the last commit")
+      command.add_argument("--wait", type=float, default=0, metavar="MINUTES", help="wait for the turn, and while another VM runs")
+      command.add_argument("--candidate", metavar="WHAT", help="an .app or its ZIP" + (
+        "; also a commit, and without it the last one" if name == "functional" else ""))
   args = parser.parse_args()
   signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
   try:
+    if args.command == "status":
+      return shared.status()
     if args.command in ("setup", "doctor"):
       return {"setup": setup, "doctor": doctor}[args.command](args)
     if args.command == "functional":
-      if args.wait:
-        wait_for_slot(args.wait)
-      return functional(App, ROOT, args.template, args.candidate)
+      return functional(App, ROOT, args.candidate, args.wait)
   except Refused as reason:
     print(f"Not started: {reason}", file=sys.stderr)
     return 2
-  output = ROOT / "build/vm" / time.strftime("%Y%m%d-%H%M%S")
+  return job({"run": run, "open": open_for_person, "prepare": prepare}[args.command], args)
+
+
+def job(command, args, kind=None):
+  """Runs a command that needs the VM, with a folder for its report. What it unpacked and compiled goes away."""
+  output = ROOT / "build/vm" / f"{time.strftime('%Y%m%d-%H%M%S')}-{kind or args.command}"
   output.mkdir(parents=True)
   work = Path(tempfile.mkdtemp(prefix="vmtest."))
   try:
-    return {"run": run, "open": open_for_person, "prepare": prepare}[args.command](args, output, work)
+    return command(args, output, work)
   except Refused as reason:
     print(f"Not started: {reason}", file=sys.stderr)
-    if not any(output.iterdir()):
-      output.rmdir()
     return 2
   finally:
     shutil.rmtree(work, ignore_errors=True)
     shutil.rmtree(output / ".tools", ignore_errors=True)
+    if not any(output.iterdir()):
+      output.rmdir()
 
 
 if __name__ == "__main__":

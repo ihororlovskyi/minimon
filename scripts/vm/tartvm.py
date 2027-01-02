@@ -1,7 +1,7 @@
-"""Disposable macOS guests in Tart for tests of a menu bar app. Nothing here knows an app or a password.
+"""macOS guests in Tart for tests of a menu bar app. Nothing here knows an app or a password.
 
-The template is only ever cloned. A test runs in a clone with a name of its own, and only that clone is
-deleted. Nothing of the host is shared with the guest: no folders, no clipboard, no sound.
+Tests run in the VM of shared.py. `setup` makes the clean VM it comes from. Nothing of the host is shared with the
+guest: no folders, no clipboard, no sound.
 """
 import json
 import os
@@ -37,7 +37,7 @@ class NotApplicable(Skipped):
 
 
 class Busy(Refused):
-  """Everything is ready, but two VMs run."""
+  """Everything is ready, but another VM runs or another job has the turn."""
 
 
 def tart_path():
@@ -76,12 +76,6 @@ def disk_image(name):
   return Path(os.environ.get("TART_HOME", Path.home() / ".tart")) / "vms" / name / "disk.img"
 
 
-def fingerprint(name):
-  """Changes when anything has written to the disk of the machine."""
-  info = disk_image(name).stat()
-  return [info.st_size, info.st_mtime_ns]
-
-
 def free_disk():
   """The least free of the volumes a run writes to: the VMs, the temporary files and the reports."""
   places = [disk_image("").parent, Path(tempfile.gettempdir()), HERE]
@@ -94,45 +88,45 @@ def running():
 
 
 def wait_for_slot(minutes):
-  """macOS runs two VMs at most. Waits until the owner of one ends it, and never stops one itself."""
+  """One VM at a time, to save the memory of the Mac. Waits until the owner of another one ends it, and never stops it itself."""
   deadline, shown = time.monotonic() + minutes * 60, None
-  while len(names := running()) >= 2:
+  while names := running():
     if time.monotonic() > deadline:
-      raise Refused(f"no free place for a VM after {minutes:g} min: {' and '.join(names)} run. Ask their owner: a test never stops them.")
+      raise Refused(f"another VM still runs after {minutes:g} min: {' and '.join(names)}. Ask its owner: a test never stops it.")
     if names != shown:
-      print(f"Waiting up to {minutes:g} min for a place: {' and '.join(names)} run", flush=True)
+      print(f"Waiting up to {minutes:g} min: {' and '.join(names)} runs", flush=True)
       shown = names
     time.sleep(10)
 
 
-def check_host(template):
+def check_host(name):
   """Stops before anything starts when the test account is not set up or the Mac is not ready."""
   username()
-  return check_mac(template)
+  return check_mac(name)
 
 
-def check_mac(template):
-  """The Mac needs room for one more VM, and nobody may use the template."""
+def check_mac(name):
+  """The VM is there and stopped, no other one runs, and the Mac has room for it."""
   known = machines()
-  if template not in known:
-    raise Refused(f"No VM {template}. Make it once: scripts/vm-test.sh setup --download")
-  if known[template]["State"] != "stopped":
-    raise Refused(f"{template} is {known[template]['State']}. Stop it yourself: a test never does.")
+  if name not in known:
+    raise Refused(f"No VM {name}. Make it once: scripts/vm-test.sh setup --download")
+  # Before the memory: what another VM holds is free again when it ends.
+  names = [other for other, item in known.items() if item["State"] == "running"]
+  if names:
+    raise Busy(f"{' and '.join(names)} runs, and only one VM runs at a time. Ask its owner, or wait with --wait MINUTES: "
+               "a test never stops it.")
+  if known[name]["State"] != "stopped":
+    raise Refused(f"{name} is {known[name]['State']}. Stop it yourself: a test never does.")
   if free_disk() < MIN_FREE_DISK:
     raise Refused(f"{free_disk() / GIB:.1f} GiB free on disk, {MIN_FREE_DISK / GIB:.0f} needed.")
-  # Before the memory: what the two VMs hold is free again when one of them ends.
-  names = [name for name, item in known.items() if item["State"] == "running"]
-  if len(names) >= 2:
-    raise Busy(f"{' and '.join(names)} already run, and macOS allows two VMs. Ask their owner, or wait with --wait MINUTES: "
-               "a test never stops them.")
-  config = json.loads(tart("get", template, "--format", "json", timeout=60).stdout)
+  config = json.loads(tart("get", name, "--format", "json", timeout=60).stdout)
   total = int(subprocess.check_output(["sysctl", "-n", "hw.memsize"]))
   percent = int(subprocess.check_output(["memory_pressure", "-Q"]).decode().rsplit(":", 1)[1].strip(" %\n"))
   free, needed = total * percent // 100, config["Memory"] * 1024 ** 2 + SPARE_MEMORY
   if free < needed:
     raise Refused(f"{free / GIB:.1f} GiB of memory available, {needed / GIB:.0f} needed.")
   return {"free_disk_gib": round(free_disk() / GIB, 1), "available_memory_gib": round(free / GIB, 1),
-          "vm_memory_gib": config["Memory"] / 1024, "vm_cpu": config["CPU"], "template": template}
+          "vm_memory_gib": config["Memory"] / 1024, "vm_cpu": config["CPU"], "vm": name}
 
 
 class VM:
@@ -174,7 +168,7 @@ class VM:
       # For example another session took the last place a moment earlier.
       raise Refused(str(reason))
     if self.run("id -un").text != username():
-      raise Refused(f"the guest is logged in as another user than TART_USERNAME of .env/.env, or {self.template} is made from another image")
+      raise Refused(f"the guest is logged in as another user than TART_USERNAME of .env/.env, or {self.name} is made from another image")
 
   # What a subclass puts before the command of Tart.
   starter = ()
@@ -227,11 +221,6 @@ class VM:
       except subprocess.TimeoutExpired:
         pass
     raise Failed("The guest did not come back after a restart")
-
-  def shut_down(self):
-    """An orderly shutdown from inside, for a VM that is kept."""
-    self.run("sudo -n shutdown -h now", check=False, timeout=30)
-    self.process.wait(timeout=120)
 
   def destroy(self):
     """Deletes the clone made by this object and nothing else."""

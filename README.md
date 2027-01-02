@@ -121,6 +121,6 @@ The Dock icon starts off. MiniMon remembers both the switch and the selected met
 
 ## Test it in a VM
 
-`scripts/vm-test.sh run` installs, updates, restarts and removes MiniMon in a disposable macOS VM, and `scripts/vm-test.sh functional` compares its readings with macOS there. Both need [Tart](https://tart.run) and leave your Mac alone. The setup and the meaning of the results are in [scripts/vm/README.md](scripts/vm/README.md).
+`scripts/vm-test.sh run` installs, updates, restarts and removes MiniMon in a macOS VM, and `scripts/vm-test.sh functional` compares its readings with macOS there. Both need [Tart](https://tart.run) and leave your Mac alone. The setup and the meaning of the results are in [scripts/vm/README.md](scripts/vm/README.md).
 
 See [CHANGELOG.md](CHANGELOG.md) for release notes.
